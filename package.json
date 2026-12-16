@@ -1,0 +1,12 @@
+{
+  "name": "meikyu-kaien",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "迷宮開園～右下より失礼します～：新米魔王のアトラクションなダンジョンを、ブラウザの右下の小窓で眺める",
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "bot": "node tools/bot.mjs",
+    "serve": "node tools/serve.mjs 5251"
+  }
+}

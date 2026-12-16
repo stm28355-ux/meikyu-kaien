@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>迷宮開園～右下より失礼します～</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DotGothic16&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="brand"><b>迷宮開園</b><small>～右下より失礼します～</small><small id="ver"></small></div>
+    <div class="magic" title="魔力：勇者を驚かせるとたまる"><span class="ico-magic"></span><b id="magic">0</b></div>
+    <div class="ad" id="ad">
+      <div class="ring" id="ring" title="宣伝の残り"><svg viewBox="0 0 44 44"><circle class="ring-bg" cx="22" cy="22" r="18"/><circle class="ring-fg" cx="22" cy="22" r="18"/></svg><b class="ring-text"></b></div>
+      <div class="ad-info"><b id="ad-left">宣伝していない</b><small id="ad-rate"></small></div>
+      <div class="seg" id="ad-len"><button data-min="15">15分</button><button data-min="25">25分</button><button data-min="50">50分</button></div>
+      <button id="ad-start" class="btn primary">宣伝する</button>
+    </div>
+    <button id="pip-open" class="btn pip-btn"><svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="12" rx="1.5" fill="none" stroke-width="1.6"/><rect x="10" y="9" width="7" height="5" rx="1"/></svg><span>小窓で見る</span></button>
+    <button id="btn-settings" class="btn icon" title="設定"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3" fill="none" stroke-width="1.8"/><path d="M10 2 V5 M10 15 V18 M2 10 H5 M15 10 H18 M4.3 4.3 L6.4 6.4 M13.6 13.6 L15.7 15.7 M4.3 15.7 L6.4 13.6 M13.6 6.4 L15.7 4.3" stroke-width="1.8"/></svg></button>
+  </header>
+
+  <main id="main">
+    <section id="stage">
+      <canvas id="map"></canvas>
+      <div id="stage-note"></div>
+    </section>
+    <aside id="side">
+      <section class="card" id="card-next">
+        <h2>次の一団</h2>
+        <div id="next-list"></div>
+        <div id="next-boss"></div>
+        <h3>号令 <small>次の一団の間だけ効く</small></h3>
+        <div id="cmd-list" class="cmd-list"></div>
+      </section>
+      <section class="card" id="card-room">
+        <h2>部屋</h2>
+        <div id="room-info"></div>
+      </section>
+      <section class="card" id="card-hand">
+        <h2>手持ち <small>押してから部屋を押すと置く</small></h2>
+        <div id="hand-list" class="chips"></div>
+        <div id="merge-list"></div>
+      </section>
+      <section class="card" id="card-shop">
+        <h2>呼ぶ <small>魔力で魔物と罠を呼ぶ</small></h2>
+        <div id="shop-list" class="chips"></div>
+      </section>
+      <section class="card" id="card-log">
+        <h2>帰った一団</h2>
+        <div id="log-list"></div>
+      </section>
+    </aside>
+  </main>
+
+  <div id="test-panel" hidden></div>
+</div>
+
+<div id="overlay" hidden><div class="dialog" id="dialog"></div></div>
+<script type="module" src="src/ui/main.js"></script>
+</body>
+</html>
