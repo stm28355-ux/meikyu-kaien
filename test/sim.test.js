@@ -140,11 +140,25 @@ test('一団が中にいる間の組み直しは、次の一団から効く', ()
 test('同じ物を3つ重ねると必ず1段上がる', () => {
   const s = newGame(T0);
   s.magic = 1000;
-  for (let i = 0; i < 3; i++) assert.ok(buy(s, 'ghost'));
-  assert.ok(canMerge(s, 'ghost', 1));
-  assert.ok(merge(s, 'ghost', 1));
-  assert.ok(s.inv.some((it) => it.k === 'ghost' && it.r === 2));
-  assert.ok(!canMerge(s, 'ghost', 1));
+  for (let i = 0; i < 3; i++) assert.ok(buy(s, 'slime'));
+  assert.ok(canMerge(s, 'slime', 1));
+  assert.ok(merge(s, 'slime', 1));
+  assert.ok(s.inv.some((it) => it.k === 'slime' && it.r === 2));
+  assert.ok(!canMerge(s, 'slime', 1));
+  assert.ok(!buy(s, 'ghost'), 'まだ仲間になっていない物は呼べない');
+});
+
+test('大物を追い返すと、決まった順に新しい物が仲間になる', () => {
+  const s = richGame(3);
+  for (const c of s.grid) if (c) c.p = { k: 'ghost', r: 3 };
+  s.partyNo = 9; // 次が大物
+  s.meter = PARTY_COST;
+  const fx = [];
+  for (let i = 0; i < 5000 && s.stats.parties < 1; i++) step(s, false, fx);
+  assert.equal(s.stats.bosses, 1);
+  assert.equal(s.bossLevel, 1);
+  assert.ok(s.unlocked.includes('ghost'));
+  assert.ok(fx.some((e) => e.kind === 'reward' && e.piece === 'ghost'));
 });
 
 test('号令は次の一団の間だけ効く', () => {

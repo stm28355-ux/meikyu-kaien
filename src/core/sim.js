@@ -4,7 +4,8 @@ import {
   TICK_MS, MOVE, FALL, ENTER_GAP, DIZZY_WAIT, LEAVE_MOVE, THRONE_WAIT,
   RATE, PARTY_COST, CLOSED_CAP_MS, AD_DEFAULT,
   PIECES, HEROES, COMMANDS, MAX_RANK, MERGE_COUNT,
-  THRONE_SURPRISE, CHAIN_STEP, BOSS_EVERY, digCost,
+  THRONE_SURPRISE, CHAIN_STEP, BOSS_EVERY, BOSS_HP, BOSS_BONUS, digCost,
+  START_PIECES, UNLOCK_ORDER, START_MAGIC,
 } from './data.js';
 
 export const SAVE_VERSION = 1;
@@ -27,7 +28,9 @@ export function newGame(nowMs) {
     tick: 0,
     w, h, grid,
     inv: [{ k: 'bat', r: 1 }],
-    magic: 30,
+    magic: START_MAGIC,
+    unlocked: [...START_PIECES],
+    bossLevel: 0,
     meter: PARTY_COST - 30, // 初めの一団はすぐ来る
     partyNo: 0,
     chapter: 0,
@@ -85,19 +88,28 @@ const CYCLE = [
   ['fighter', 'priest', 'mage'],
 ];
 
-export function heroHp(type, chapter, boss) {
-  const base = HEROES[type].hp;
-  const hp = Math.floor((base * (100 + 25 * chapter)) / 100);
-  return boss ? hp * 5 : hp;
+// 古い記録に足りない物を足す
+export function migrate(s) {
+  if (!s.unlocked) s.unlocked = [...START_PIECES];
+  if (s.bossLevel === undefined) s.bossLevel = 0;
+  return s;
 }
 
-export function lineup(no, chapter = 0) {
+export function heroHp(type, chapter, boss, bossLevel = 0) {
+  const base = HEROES[type].hp;
+  const hp = Math.floor((base * (100 + 25 * chapter)) / 100);
+  return boss ? hp * (BOSS_HP + bossLevel) : hp;
+}
+
+export const nextLineup = (s, no = s.partyNo) => lineup(no, s.chapter, s.bossLevel);
+
+export function lineup(no, chapter = 0, bossLevel = 0) {
   const types = CYCLE[no % CYCLE.length].slice();
   const boss = no % BOSS_EVERY === BOSS_EVERY - 1;
   const ids = Object.keys(HEROES);
   const extra = Math.min(3, Math.floor(no / 24) + chapter);
   for (let j = 0; j < extra; j++) types.push(ids[(no + j) % ids.length]);
-  return types.map((type, i) => ({ type, boss: boss && i === 0, hp: heroHp(type, chapter, boss && i === 0) }));
+  return types.map((type, i) => ({ type, boss: boss && i === 0, hp: heroHp(type, chapter, boss && i === 0, bossLevel) }));
 }
 
 export const partiesToBoss = (no) => (BOSS_EVERY - 1 - (no % BOSS_EVERY));
@@ -186,7 +198,7 @@ export function catchUpClosed(s, nowMs) {
 
 function startParty(s, fx) {
   const no = s.partyNo++;
-  const members = lineup(no, s.chapter);
+  const members = lineup(no, s.chapter, s.bossLevel);
   const live = copyGrid(s.grid);
   const p = {
     no,
@@ -203,7 +215,7 @@ function startParty(s, fx) {
   };
   s.cmd = null;
   s.party = p;
-  fx?.push({ t: s.tick, kind: 'party', no, members: members.map((m) => m.type) });
+  fx?.push({ t: s.tick, kind: 'party', no, boss: p.sum.boss, members: members.map((m) => m.type) });
 }
 
 function spawnHero(s, p, m) {
@@ -254,7 +266,15 @@ function stepParty(s, fx) {
 function endParty(s, fx) {
   const p = s.party;
   s.stats.parties++;
-  if (p.sum.bossDizzy) s.stats.bosses++;
+  if (p.sum.bossDizzy) {
+    s.stats.bosses++;
+    s.bossLevel++;
+    // 当たり：新しい物が仲間になる（決まった順）。仲間になった物を1つ手持ちへ
+    const k = UNLOCK_ORDER.find((x) => !s.unlocked.includes(x));
+    if (k) { s.unlocked.push(k); s.inv.push({ k, r: 1 }); p.sum.reward = k; }
+    else { s.inv.push({ k: s.unlocked[(s.bossLevel - 1) % s.unlocked.length], r: 2 }); p.sum.reward = 'rank2'; }
+    fx?.push({ t: s.tick, kind: 'reward', piece: k || null });
+  }
   s.log.unshift({ no: p.no, ...p.sum });
   if (s.log.length > 30) s.log.length = 30;
   s.party = null;
@@ -337,7 +357,7 @@ function roomActs(s, p, h, c, fx) {
   fx?.push({ t: s.tick, kind: 'hit', cell: c, hero: h.id, amount, chain: h.chain, weak, piece: cell.p.k });
   if (h.hp <= 0) {
     h.hp = 0;
-    const bonus = h.hpMax;
+    const bonus = h.boss ? h.hpMax * BOSS_BONUS : h.hpMax;
     gain(s, p, bonus);
     s.stats.dizzy++;
     p.sum.dizzy++;
@@ -413,7 +433,7 @@ export function dig(s, c) {
 
 export function buy(s, k) {
   const price = PIECES[k]?.price;
-  if (price === undefined || s.magic < price) return false;
+  if (price === undefined || s.magic < price || !s.unlocked.includes(k)) return false;
   s.magic -= price;
   s.inv.push({ k, r: 1 });
   return true;

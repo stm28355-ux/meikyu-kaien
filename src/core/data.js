@@ -28,17 +28,21 @@ export const STATUS = {
 // 魔物と罠。base は段 1・2・3 の驚き。applies は勇者に付ける状態、likes は連鎖になる状態
 export const PIECES = {
   // 魔物
-  slime:  { name: 'スライム',   kind: 'monster', base: [2, 4, 7],  applies: 'sticky', likes: ['fall'],          price: 12, color: '#5fc26b' },
-  wisp:   { name: 'ひとだま',   kind: 'monster', base: [3, 6, 10], applies: null,     likes: ['sticky', 'wet'], price: 18, color: '#f08a3c' },
-  bat:    { name: 'コウモリ',   kind: 'monster', base: [2, 4, 7],  applies: 'dark',   likes: [],                price: 12, color: '#7a5ac0' },
-  ghost:  { name: 'おばけ',     kind: 'monster', base: [3, 6, 10], applies: null,     likes: ['dark', 'spun'],  price: 18, color: '#d8dcf0' },
+  slime:  { name: 'スライム',   kind: 'monster', base: [2, 4, 7],  applies: 'sticky', likes: ['fall'],          price: 60, color: '#5fc26b' },
+  wisp:   { name: 'ひとだま',   kind: 'monster', base: [3, 6, 10], applies: null,     likes: ['sticky', 'wet'], price: 90, color: '#f08a3c' },
+  bat:    { name: 'コウモリ',   kind: 'monster', base: [2, 4, 7],  applies: 'dark',   likes: [],                price: 60, color: '#7a5ac0' },
+  ghost:  { name: 'おばけ',     kind: 'monster', base: [3, 6, 10], applies: null,     likes: ['dark', 'spun'],  price: 90, color: '#d8dcf0' },
   // 罠
-  pit:    { name: '落とし穴',   kind: 'trap', base: [1, 2, 4],  applies: 'fall',  likes: [],              price: 10, color: '#8a6a4a', drop: true },
-  bucket: { name: '水がめ',     kind: 'trap', base: [1, 2, 4],  applies: 'wet',   likes: [],              price: 10, color: '#4aa3e0' },
-  spin:   { name: 'ぐるぐる床', kind: 'trap', base: [2, 4, 7],  applies: 'spun',  likes: ['wet', 'fall'], price: 14, color: '#e0b84a' },
-  box:    { name: 'びっくり箱', kind: 'trap', base: [3, 6, 10], applies: null,    likes: ['dark', 'spun'],price: 18, color: '#e05a8a' },
+  pit:    { name: '落とし穴',   kind: 'trap', base: [1, 2, 4],  applies: 'fall',  likes: [],              price: 45, color: '#8a6a4a', drop: true },
+  bucket: { name: '水がめ',     kind: 'trap', base: [1, 2, 4],  applies: 'wet',   likes: [],              price: 45, color: '#4aa3e0' },
+  spin:   { name: 'ぐるぐる床', kind: 'trap', base: [2, 4, 7],  applies: 'spun',  likes: ['wet', 'fall'], price: 75, color: '#e0b84a' },
+  box:    { name: 'びっくり箱', kind: 'trap', base: [3, 6, 10], applies: null,    likes: ['dark', 'spun'],price: 90, color: '#e05a8a' },
 };
 export const PIECE_IDS = Object.keys(PIECES);
+// はじめから呼べる物。ほかは大物を追い返すと、この順に仲間になる（運なし）
+export const START_PIECES = ['slime', 'bat', 'pit', 'bucket'];
+export const UNLOCK_ORDER = ['ghost', 'wisp', 'spin', 'box'];
+export const START_MAGIC = 60;
 export const MAX_RANK = 3;
 export const MERGE_COUNT = 3; // 同じ物を3つ重ねると必ず1段上がる（決めたこと11）
 
@@ -69,9 +73,11 @@ export const COMMAND_IDS = Object.keys(COMMANDS);
 export const THRONE_SURPRISE = 2;  // 魔王の部屋に着いた勇者の驚き
 export const CHAIN_STEP = 50;      // 連鎖1つで驚き +50%
 export const BOSS_EVERY = 10;      // 10組ごとに大物（予告する）
+export const BOSS_HP = 4;          // 大物の元気は、ふつうの勇者の (4 + 追い返した大物の数) 倍
+export const BOSS_BONUS = 3;       // 大物を追い返したおまけは、元気の3倍
 
 // 部屋を掘る魔力（掘った数で上がる）
 export function digCost(rooms) {
-  const k = Math.max(0, rooms - 6);
-  return 20 + k * 15 + k * k * 2;
+  const k = Math.max(0, rooms - 8);
+  return 80 + k * 60 + k * k * 10;
 }

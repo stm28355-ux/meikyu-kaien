@@ -80,7 +80,7 @@ function drawPieces(g, grid, w) {
     const cell = grid[c];
     if (!cell || !cell.p) continue;
     const [x, y] = roomXY(c, w);
-    g.drawImage(pieceSprite(cell.p.k, cell.p.r), x, y);
+    g.drawImage(pieceSprite(cell.p.k, cell.p.r), x - 1, y - 1);
   }
 }
 
@@ -99,7 +99,7 @@ function drawHeroes(g, s, frac) {
     if (h.mode === 'dizzy' || h.mode === 'leave') x += ((s.tick >> 1) & 1) ? 1 : -1;
     if (h.mode === 'fall') y += 2;
     if (h.to === ENTRANCE && h.mode === 'walk') continue;
-    g.drawImage(heroSprite(h.type, h.boss, frame), x, y);
+    g.drawImage(heroSprite(h.type, h.boss, frame), x - 1, y - 1);
     if (h.mode === 'dizzy' || h.mode === 'leave') {
       for (let k = 0; k < 3; k++) {
         const a = (s.tick + frac) * 0.35 + (k * Math.PI * 2) / 3;
@@ -117,7 +117,7 @@ function drawLord(g, w, tick, surprised) {
   const bob = surprised ? -3 : ((tick >> 3) & 1);
   g.save();
   g.beginPath(); g.rect(tx - 4, 0, 32, MARGIN); g.clip();
-  g.drawImage(lordSprite(), tx, -12 + bob);
+  g.drawImage(lordSprite(), tx - 1, -13 + bob);
   g.restore();
 }
 
@@ -225,13 +225,35 @@ function drawFx(g, fx, s, ox, oy, scale, w, frac, small) {
     }
   }
   g.globalAlpha = 1;
+  // 大物が来た・当たり：真ん中に大きく
+  for (const e of fx) {
+    const age = now - e.t;
+    const boss = e.kind === 'party' && e.boss;
+    if (!(e.kind === 'reward' || boss) || age < 0 || age > 50) continue;
+    const big = Math.round(font * 1.6);
+    g.font = `${big}px "DotGothic16", monospace`;
+    g.globalAlpha = Math.min(1, (50 - age) / 10, age / 3 + 0.2);
+    const cx = g.canvas.width / 2, cy = g.canvas.height * 0.42 - Math.min(age, 10);
+    const text = e.kind === 'reward' ? '当たり！' : '大物が来た！';
+    g.lineWidth = Math.max(3, big / 6);
+    g.strokeStyle = '#1c1430';
+    g.strokeText(text, cx, cy);
+    g.fillStyle = e.kind === 'reward' ? '#ffd23a' : '#ff6a6a';
+    g.fillText(text, cx, cy);
+    if (e.kind === 'reward' && e.piece) {
+      const sp = pieceSprite(e.piece, 1);
+      const k = Math.max(2, Math.round(scale * 1.5));
+      g.imageSmoothingEnabled = false;
+      g.drawImage(sp, Math.round(cx - 17 * k), Math.round(cy + big * 0.7), 34 * k, 34 * k);
+    }
+  }
+  g.globalAlpha = 1;
 }
 
 // 動く物があるか（なければ描き直さない）
 export function moving(s, fx) {
   if (s.party) return true;
-  const last = fx.length ? fx[fx.length - 1].t : -1e9;
-  return s.tick - last <= FX_LIFE;
+  return fx.some((e) => s.tick - e.t <= (e.kind === 'reward' ? 50 : FX_LIFE));
 }
 
 // 画面の点 → 部屋の番号（タブのクリック）

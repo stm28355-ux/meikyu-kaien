@@ -1,20 +1,21 @@
 // タブ（組む画面）。ゲームの状態は1つで、タブと小窓が同じ物を見る（同じページの中なので共有はそのまま）
 import { VERSION } from '../version.js';
 import {
-  newGame, advance, catchUpClosed, lineup, partiesToBoss, adLeftMs, canDig, dig, nextDigCost, buy, place, unplace,
+  newGame, advance, catchUpClosed, nextLineup, migrate, partiesToBoss, adLeftMs, canDig, dig, nextDigCost, buy, place, unplace,
   swapRooms, canMerge, merge, setCommand, startAd, traceHero, throneCell, entryCell,
 } from '../core/sim.js';
 import {
-  TICK_MS, PIECES, PIECE_IDS, HEROES, ROUTES, COMMANDS, COMMAND_IDS, STATUS, AD_LENGTHS, MAX_RANK,
+  TICK_MS, PIECES, PIECE_IDS, UNLOCK_ORDER, HEROES, ROUTES, COMMANDS, COMMAND_IDS, STATUS, AD_LENGTHS, MAX_RANK,
 } from '../core/data.js';
 import { now, TEST, skip, setSpeed, getSpeed, resetTestClock } from './clock.js';
 import {
   load, save, wipe, exportText, importText, loadSettings, saveSettings, acquire, takeOver, whenAskedToYield,
 } from './store.js';
 import { render, moving, cellFromPoint } from './scene.js';
-import { pieceSprite, heroSprite } from './sprites.js';
+import { pieceSprite, heroSprite, lordSprite, setArtStyle, artStyle, ART_STYLES } from './sprites.js';
 import { pipSupported, openPip, updatePipHud, CMD_ICON } from './pip.js';
 import { wake, play, setAudio } from './audio.js';
+import { GLOSSARY } from './text.js';
 
 const $ = (id) => document.getElementById(id);
 const FRAME_MS = 1000 / 30;
@@ -72,14 +73,19 @@ const app = {
       const e = fx[i];
       if (e.kind === 'hit') play('hit', e);
       else if (e.kind === 'dizzy') play(e.boss ? 'bossWin' : 'dizzy');
-      else if (e.kind === 'party') play(lineup(e.no, this.s.chapter).some((m) => m.boss) ? 'boss' : 'party');
-      else if (e.kind === 'adEnd') { this.adEndGlow = true; play('adEnd'); }
+      else if (e.kind === 'party') play(nextLineup(this.s, e.no).some((m) => m.boss) ? 'boss' : 'party');
+      else if (e.kind === 'adEnd') { this.adEndGlow = true; play('adEnd'); toast('宣伝の区切りが終わりました。組み直して、もう一度宣伝しましょう'); }
+      else if (e.kind === 'reward') {
+        toast(e.piece ? `大物を追い返した！ <b>${PIECES[e.piece].name}</b>が仲間になりました` : '大物を追い返した！ ★2 の魔物が届きました', e.piece);
+        refreshSide(true);
+      }
     }
-    // 古いお知らせは捨てる
+    // 古いお知らせは捨てる（当たりは長めに残す）
     const keepFrom = this.s.tick - 40;
-    let cut = 0;
-    while (cut < fx.length && fx[cut].t < keepFrom) cut++;
-    if (cut) fx.splice(0, cut);
+    for (let i = fx.length - 1; i >= 0; i--) {
+      const e = fx[i];
+      if (e.t < keepFrom && !(e.kind === 'reward' && e.t >= this.s.tick - 80)) fx.splice(i, 1);
+    }
     this.fxSeen = fx.length;
   },
 
@@ -115,6 +121,7 @@ const app = {
 async function boot() {
   $('ver').textContent = `v${VERSION}${TEST ? '（試し）' : ''}`;
   setAudio(app.settings);
+  setArtStyle(app.settings.art || 'A');
   document.addEventListener('pointerdown', () => wake(), true);
   document.addEventListener('keydown', () => wake(), true);
   whenAskedToYield(() => {
@@ -144,7 +151,7 @@ function lost() {
 function start() {
   const t = now();
   const saved = load();
-  app.s = saved || newGame(t);
+  app.s = saved ? migrate(saved) : newGame(t);
   app.fx = []; app.fxSeen = 0;
   if (saved) {
     const sum = catchUpClosed(app.s, t);
@@ -252,12 +259,17 @@ function initTab() {
     refreshHud(true);
   });
   $('ad-start').addEventListener('click', () => {
-    app.act((s) => startAd(s, now(), s.adLen));
+    app.act((s) => { s.stats.ads = (s.stats.ads || 0) + 1; return startAd(s, now(), s.adLen); });
     app.adEndGlow = false; play('click'); refreshHud(true);
   });
   $('ring').addEventListener('click', () => app.seenAdEnd());
   $('pip-open').addEventListener('click', togglePip);
   $('btn-settings').addEventListener('click', showSettings);
+  $('btn-glossary').addEventListener('click', () => {
+    showDialog(`<h2>用語集</h2><dl class="gloss">${GLOSSARY.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`);
+    $('dialog').classList.add('wide');
+  });
+  initHandDrag();
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { app.sel = -1; app.selInv = -1; routeType = null; app.dirty = true; refreshSide(true); }
   });
@@ -265,6 +277,37 @@ function initTab() {
   refreshHud(true);
   refreshSide(true);
 }
+
+// 手持ちを部屋へドラッグして置く
+function initHandDrag() {
+  let d = null;
+  $('hand-list').addEventListener('pointerdown', (e) => {
+    const chip = e.target.closest('.chip'); if (!chip) return;
+    d = { i: Number(chip.dataset.i), x: e.clientX, y: e.clientY, ghost: null, src: chip.querySelector('img')?.src };
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!d) return;
+    if (!d.ghost && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) {
+      d.ghost = document.createElement('img');
+      d.ghost.src = d.src; d.ghost.className = 'drag-ghost';
+      document.body.append(d.ghost);
+    }
+    if (d.ghost) { d.ghost.style.left = `${e.clientX}px`; d.ghost.style.top = `${e.clientY}px`; }
+  });
+  document.addEventListener('pointerup', (e) => {
+    if (!d) return;
+    const was = d; d = null;
+    if (!was.ghost) return;
+    was.ghost.remove();
+    const map = $('map');
+    const r = map.getBoundingClientRect();
+    if (!mapInfo || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+    const dpr = devicePixelRatio || 1;
+    const c = cellFromPoint(mapInfo, app.s, (e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr);
+    if (c >= 0 && app.s.grid[c]) { app.selInv = -1; app.act((s) => place(s, was.i, c)); app.sel = c; play('click'); suppressClick = true; }
+  });
+}
+let suppressClick = false;
 
 function clickCell(c) {
   const s = app.s;
@@ -283,6 +326,7 @@ async function togglePip() {
   if (app.pip) { app.pip.win.close(); return; }
   try {
     app.pip = await openPip(app);
+    if (!app.settings.pipOnce) { app.settings.pipOnce = true; saveSettings(app.settings); }
     app.pipDirty = true;
     refreshHud(true);
   } catch (err) {
@@ -323,7 +367,8 @@ function refreshHud(force = false) {
   pb.disabled = !pipSupported;
   pb.title = pipSupported ? '右下に浮く小窓で、ダンジョンを眺める' : 'このブラウザでは小窓が使えません（Chrome か Edge で開いてください）。このタブの画面で遊べます';
   pb.querySelector('span').textContent = app.pip ? '小窓を閉じる' : app.pipWasOpen ? '小窓をもう一度開く' : '小窓で見る';
-  pb.classList.toggle('attn', !app.pip && app.pipWasOpen);
+  pb.classList.toggle('attn', !app.pip && (app.pipWasOpen || (!app.settings.pipOnce && !s.ad.done && pipSupported)));
+  $('ad-start').classList.toggle('attn', s.ad.done && !s.stats.ads);
   const note = $('stage-note');
   note.textContent = !pipSupported ? 'このブラウザでは小窓が使えません。Chrome か Edge なら、右下の小窓で眺められます。'
     : app.pip ? 'このタブは裏に置いたままにしてください（閉じると小窓も閉じます）。'
@@ -356,7 +401,7 @@ function refreshSide(force = false) {
   if (!force && key === app.lastSide) return;
   app.lastSide = key;
   // 次の一団
-  const next = lineup(s.partyNo, s.chapter);
+  const next = nextLineup(s);
   $('next-list').innerHTML = next.map((m) => {
     const H = HEROES[m.type];
     const weak = H.weak.map((k) => pieceImg(k, 1, 'tiny')).join('');
@@ -386,6 +431,7 @@ function refreshSide(force = false) {
     : '<p class="hint">手持ちはありません。下の「呼ぶ」で魔物と罠を呼べます。</p>';
   for (const b of $('hand-list').querySelectorAll('.chip')) {
     b.addEventListener('click', () => {
+      if (suppressClick) { suppressClick = false; return; }
       const i = Number(b.dataset.i);
       if (app.sel >= 0 && s.grid[app.sel]) { app.act((st) => place(st, i, app.sel)); app.selInv = -1; play('click'); return; }
       app.selInv = app.selInv === i ? -1 : i; app.dirty = true; refreshSide(true);
@@ -397,11 +443,39 @@ function refreshSide(force = false) {
   for (const b of $('merge-list').querySelectorAll('button')) b.addEventListener('click', () => { app.act((st) => merge(st, b.dataset.k, Number(b.dataset.r))); play('click'); });
 
   // 呼ぶ
-  $('shop-list').innerHTML = PIECE_IDS.map((k) => `<button class="chip shop" data-k="${k}" ${s.magic < PIECES[k].price ? 'disabled' : ''} title="${pieceText(k, 1)}">${pieceImg(k)}<span>${PIECES[k].name}<small><span class="ico-magic"></span>${PIECES[k].price}</small></span></button>`).join('');
-  for (const b of $('shop-list').querySelectorAll('.chip')) b.addEventListener('click', () => { app.act((st) => buy(st, b.dataset.k)); play('click'); });
+  const nextUnlock = UNLOCK_ORDER.find((k) => !s.unlocked.includes(k));
+  $('shop-list').innerHTML = PIECE_IDS.map((k) => s.unlocked.includes(k)
+    ? `<button class="chip shop" data-k="${k}" ${s.magic < PIECES[k].price ? 'disabled' : ''} title="${pieceText(k, 1)}">${pieceImg(k)}<span>${PIECES[k].name}<small><span class="ico-magic"></span>${PIECES[k].price}</small></span></button>`
+    : `<div class="chip locked" title="大物を追い返すと仲間になる">${pieceImg(k, 1, 'shadow')}<span>？？？<small>${k === nextUnlock ? '次の大物で' : '大物で'}</small></span></div>`).join('');
+  for (const b of $('shop-list').querySelectorAll('button.chip')) b.addEventListener('click', () => { app.act((st) => buy(st, b.dataset.k)); play('click'); });
 
   // 帰った一団
   $('log-list').innerHTML = s.log.slice(0, 6).map((l) => `<div class="log-row"><span>${l.boss ? '<b class="boss-tag">大物</b>' : ''}${l.heroes}人</span><span>目を回した ${l.dizzy}</span><span><span class="ico-magic"></span>+${app.fmt(l.magic)}</span>${l.maxChain ? `<span class="chain">連鎖${l.maxChain}</span>` : '<span></span>'}</div>`).join('') || '<p class="hint">まだ誰も来ていません。</p>';
+}
+
+function applyArt() {
+  setArtStyle(app.settings.art || 'A');
+  sprCache.clear();
+  app.dirty = true; app.pipDirty = true;
+  if (app.pip) app.pip.lastHud = '';
+  refreshSide(true);
+}
+
+// 絵の見本を2つ並べる（② で人が選ぶ）
+function showArtSheet() {
+  const keep = artStyle();
+  const rows = [
+    ['魔物', (st) => ['slime', 'wisp', 'bat', 'ghost'].map((k) => pieceSprite(k, 1).toDataURL())],
+    ['罠', (st) => ['pit', 'bucket', 'spin', 'box'].map((k) => pieceSprite(k, 1).toDataURL())],
+    ['段が上がる', (st) => [pieceSprite('slime', 1), pieceSprite('slime', 2), pieceSprite('slime', 3)].map((c) => c.toDataURL())],
+    ['勇者と魔王', (st) => [heroSprite('fighter'), heroSprite('thief'), heroSprite('mage'), heroSprite('priest'), heroSprite('fighter', true), lordSprite()].map((c) => c.toDataURL())],
+  ];
+  const cols = Object.keys(ART_STYLES).map((st) => { setArtStyle(st); return rows.map(([, fn]) => fn(st)); });
+  setArtStyle(keep);
+  const html = rows.map(([name], i) => `<div class="lbl">${name}</div>${cols.map((c) => `<div class="cell">${c[i].map((u) => `<img class="${i === 3 ? 'h' : ''}" src="${u}">`).join('')}</div>`).join('')}`).join('');
+  showDialog(`<h2>絵の見本</h2><p class="hint">同じ形を、2つの描き方で並べました。設定の「絵の見本」で、ゲームの絵も切り替わります。</p>
+    <div class="art-sheet"><div></div>${Object.entries(ART_STYLES).map(([k, v]) => `<div class="head">${k} ${v}</div>`).join('')}${html}</div>`);
+  $('dialog').classList.add('wide');
 }
 
 function pieceText(k, r) {
@@ -442,6 +516,7 @@ function roomHtml(s, c) {
 
 function showDialog(html, buttons = [{ label: '閉じる', primary: true }], { closable = true } = {}) {
   const ov = $('overlay');
+  $('dialog').classList.remove('wide');
   $('dialog').innerHTML = html + `<div class="dlg-btns">${buttons.map((b, i) => `<button class="btn ${b.primary ? 'primary' : ''}" data-i="${i}">${b.label}</button>`).join('')}</div>`;
   ov.hidden = false;
   ov.dataset.closable = closable ? '1' : '';
@@ -449,7 +524,16 @@ function showDialog(html, buttons = [{ label: '閉じる', primary: true }], { c
     btn.addEventListener('click', () => { const b = buttons[Number(btn.dataset.i)]; if (b.fn) b.fn(); else closeDialog(); });
   }
 }
-function closeDialog() { $('overlay').hidden = true; }
+function closeDialog() { $('overlay').hidden = true; $('dialog').classList.remove('wide'); }
+
+let toastTimer = 0;
+function toast(html, piece = null) {
+  const el = $('toast');
+  el.innerHTML = (piece ? pieceImg(piece, 1, 'big') : '') + `<span>${html}</span>`;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 6000);
+}
 $('overlay').addEventListener('click', (e) => { if (e.target.id === 'overlay' && $('overlay').dataset.closable) closeDialog(); });
 
 function dur(ms) {
@@ -489,10 +573,18 @@ function showSettings() {
   showDialog(`<h2>設定</h2>
     <label class="row">音の大きさ <input type="range" id="set-vol" min="0" max="1" step="0.05" value="${st.volume}"></label>
     <label class="row"><input type="checkbox" id="set-mute" ${st.mute ? 'checked' : ''}> 音を切る</label>
+    <h3>絵の見本 <small>試作の間だけ。② で決めたら消す</small></h3>
+    <div class="row-btns"><div class="seg" id="set-art">${Object.entries(ART_STYLES).map(([k, v]) => `<button data-art="${k}" class="${artStyle() === k ? 'on' : ''}">${k} ${v}</button>`).join('')}</div><button class="btn" id="set-sheet">並べて見る</button></div>
     <h3>記録</h3>
     <div class="row-btns"><button class="btn" id="set-export">書き出す</button><button class="btn" id="set-import">読み込む</button><button class="btn danger" id="set-reset">はじめから</button></div>
     <p class="hint">記録はこのブラウザに自動で保存しています。</p>`);
   $('set-vol').addEventListener('input', (e) => { st.volume = Number(e.target.value); setAudio(st); saveSettings(st); play('click'); });
+  $('set-art').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    st.art = b.dataset.art; saveSettings(st); applyArt();
+    for (const x of $('set-art').querySelectorAll('button')) x.classList.toggle('on', x.dataset.art === st.art);
+  });
+  $('set-sheet').addEventListener('click', showArtSheet);
   $('set-mute').addEventListener('change', (e) => { st.mute = e.target.checked; setAudio(st); saveSettings(st); });
   $('set-export').addEventListener('click', () => {
     const blob = new Blob([exportText(app.s)], { type: 'application/json' });
@@ -540,6 +632,7 @@ function initTest() {
       skip(Number(b.dataset.away));
       app.s = load(); app.fx = []; app.fxSeen = 0;
       const sum = catchUpClosed(app.s, now());
+      if (sum && app.s.ad.done && app.s.ad.end && app.s.ad.end > now() - sum.awayMs) app.adEndGlow = true;
       app.active = true; app.store();
       showAway(sum);
     }

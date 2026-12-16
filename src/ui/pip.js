@@ -3,7 +3,7 @@
 import { render, mapDots, moving } from './scene.js';
 import { heroSprite } from './sprites.js';
 import { COMMANDS, COMMAND_IDS, HEROES } from '../core/data.js';
-import { lineup, partiesToBoss, adLeftMs } from '../core/sim.js';
+import { nextLineup, partiesToBoss, adLeftMs } from '../core/sim.js';
 import { wake, play } from './audio.js';
 
 export const pipSupported = 'documentPictureInPicture' in window;
@@ -100,7 +100,7 @@ export function updatePipHud(app, el, force = false) {
   const total = s.ad.len * 60000 || 1;
   const frac = s.ad.done ? 0 : left / total;
   const mins = Math.ceil(left / 60000);
-  const next = lineup(s.partyNo, s.chapter);
+  const next = nextLineup(s);
   const key = [s.magic, mins, Math.round(frac * 200), s.partyNo, s.cmd, app.adEndGlow, s.party?.no].join('|');
   if (!force && key === el.lastHud) return;
   el.lastHud = key;
@@ -116,7 +116,7 @@ export function updatePipHud(app, el, force = false) {
   next.slice(0, 6).forEach((m, i) => {
     const sp = heroSprite(m.type, m.boss);
     const sz = m.boss ? 24 : 16;
-    g.drawImage(sp, i * 16, 24 - sz, sz, sz);
+    g.drawImage(sp, i * 16 - 1, 23 - sz);
   });
   el.party.title = '次の一団：' + next.map((m) => (m.boss ? '大物の' : '') + HEROES[m.type].name).join('・');
   const tb = partiesToBoss(s.partyNo);

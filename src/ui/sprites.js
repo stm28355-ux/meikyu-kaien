@@ -1,19 +1,53 @@
 // 絵（全部コード）。形を小さな画面に描き、ふちの半透明を切ってドット絵にする。
-// 工程2 の仮の絵。工程3 で見本を数個見せてから、同じ質で全部を描き直す。
+// 絵の見本（②で人が選ぶ）：A ふち取り（濃いふちと陰）／B やわらか（ふちなし・淡い色）。
+// どの絵も、まわりに1ドットのすき間をつけた (w+2)×(h+2) で作る（ふち取りのため）。描く側は 1 ドット左上へずらす。
 
 const cache = new Map();
+let style = 'A';
+export const ART_STYLES = { A: 'ふち取り', B: 'やわらか' };
+export function setArtStyle(st) { if (ART_STYLES[st]) style = st; }
+export function artStyle() { return style; }
+
+const OUTLINE = [42, 26, 58];
+function post(img, w, h) {
+  const d = img.data;
+  const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : d[(y * w + x) * 4 + 3]);
+  for (let i = 3; i < d.length; i += 4) d[i] = d[i] >= 110 ? 255 : 0;
+  const src = new Uint8ClampedArray(d);
+  const A = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : src[(y * w + x) * 4 + 3]);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (src[i + 3]) {
+        // 上が空なら明るく、下が空なら暗く（光は左上から）
+        const top = !A(x, y - 1), bottom = !A(x, y + 1), left = !A(x - 1, y);
+        let k = 1;
+        if (style === 'A') { if (top || left) k = 1.18; else if (bottom) k = 0.72; }
+        else {
+          if (top) k = 1.1; else if (bottom) k = 0.86;
+          for (let c = 0; c < 3; c++) d[i + c] = d[i + c] * 0.8 + 255 * 0.2; // 淡く
+        }
+        for (let c = 0; c < 3; c++) d[i + c] = Math.min(255, d[i + c] * k);
+      } else if (style === 'A' && (A(x - 1, y) || A(x + 1, y) || A(x, y - 1) || A(x, y + 1))) {
+        d[i] = OUTLINE[0]; d[i + 1] = OUTLINE[1]; d[i + 2] = OUTLINE[2]; d[i + 3] = 255;
+      }
+    }
+  }
+  void at;
+}
 
 function make(key, w, h, draw) {
-  if (cache.has(key)) return cache.get(key);
+  const full = `${style}:${key}`;
+  if (cache.has(full)) return cache.get(full);
   const cv = document.createElement('canvas');
-  cv.width = w; cv.height = h;
+  cv.width = w + 2; cv.height = h + 2;
   const g = cv.getContext('2d');
+  g.translate(1, 1);
   draw(g);
-  const img = g.getImageData(0, 0, w, h);
-  const d = img.data;
-  for (let i = 3; i < d.length; i += 4) d[i] = d[i] >= 110 ? 255 : 0;
+  const img = g.getImageData(0, 0, w + 2, h + 2);
+  post(img, w + 2, h + 2);
   g.putImageData(img, 0, 0);
-  cache.set(key, cv);
+  cache.set(full, cv);
   return cv;
 }
 
