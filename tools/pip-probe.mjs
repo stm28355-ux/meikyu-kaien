@@ -19,7 +19,7 @@ const want = (k) => !only || only.includes(k);
 const PORT = 5262 + (browser === 'edge' ? 1 : 0);
 const CDP = 9351 + (browser === 'edge' ? 1 : 0);
 const prof = join(tmpdir(), `mk-probe-${browser}-${Date.now()}`);
-const URL0 = `http://localhost:${PORT}/lab/`;
+const URL0 = arg('url', `http://localhost:${PORT}/lab/`);
 if (shots) mkdirSync(shots, { recursive: true });
 
 const server = await serve(PORT);
@@ -307,7 +307,7 @@ try {
     try { res.install = await page.send('Page.getInstallabilityErrors'); } catch (e) { res.install = { err: e.message }; }
     res.installR26 = await R(26);
     try {
-      await conn.send('Browser.grantPermissions', { permissions: ['notifications'], origin: `http://localhost:${PORT}` });
+      await conn.send('Browser.grantPermissions', { permissions: ['notifications'], origin: new URL(URL0).origin });
       await E('__lab.notify()');
       await sleep(5800);
       res.notify = await R(20);

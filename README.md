@@ -8,7 +8,11 @@
 
 ## 今の状況
 
-準備中です（まだ遊べません）。企画と決めたことは `docs/` にあります。
+準備中です（まだ遊べません）。いまは浮く小窓（Document Picture-in-Picture）で何ができるかを調べています。
+
+- 小窓の調査ページ：https://stm28355-ux.github.io/meikyu-kaien/lab/ （Chrome・Edge。28項目を試して、結果をまとめてコピーできます）
+
+企画と決めたことは `docs/` にあります。
 
 - `docs/plan.md`：企画
 - `docs/decisions.md`：決めたこと（理由つき）

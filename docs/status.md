@@ -2,17 +2,24 @@
 
 新しい会話でも、ここと docs/decisions.md・docs/plan.md から続けられるようにする。時刻は日本時間。
 
-## 今（12/16 19:55）
+## 今（12/16 20:35）
 
-- **一旦止まっている。** 未決事項18個を全部推しで決め、名前を「迷宮開園～右下より失礼します～」にして、リポジトリを作った
-- 次は、PiP（浮く小窓）について調べることを済ませ、できることを確かめてから工程2（心臓部）を正式に始める（人の指示）
-- まだコードはない
+- **一旦止まっている。** 人の指示「PiP の調査をして、できることを確かめてから正式に作る」の途中
+- 小窓の調査ページ `lab/` を作り、GitHub Pages に出した：https://stm28355-ux.github.io/meikyu-kaien/lab/
+- 自動で測れる物は Chrome・Edge 159 で済み（`node tools/pip-probe.mjs --browser chrome|edge`）。結果は docs/plan.md の「小窓で分かったこと」
+- ゲームのコードはまだない
 
 ## 次
 
-1. PiP について調べる（中身は人から聞く）→ 結果を docs/decisions.md に書き、企画とずれる所があれば人に聞く
-2. 工程2 心臓部（小窓を開く・状態の共有・時刻の差でまとめて計算・ボット・テスト）
-3. 工程3 試作 → ② 手触りと絵の見本
+1. 人が調査ページで「人に見てほしい」項目を試し、「結果をコピー」で貼る（ブラウザごと）
+2. 結果を docs/plan.md に足し、企画とずれる所があれば人に聞く
+3. 工程2 心臓部（小窓を開く・状態の共有・時刻の差でまとめて計算・ボット・テスト）
+
+## 道具
+
+- `node tools/serve.mjs [port]`：確かめ用のサーバー（/meikyu-kaien/... の形でも開ける）
+- `node tools/pip-probe.mjs --browser chrome|edge --out <json> [--only sizes,resize,reopen,input,cpu,hidden,close,install,storage] [--hide 秒] [--nomin] [--dsf 1.5] [--shots <dir>] [--url <URL>]`：画面ありのブラウザで小窓を測る（窓が画面に出る）
+- `tools/cdp.mjs`：ブラウザを DevTools の通信で動かす小さな道具
 
 ## 人の確かめ（3か所）
 
