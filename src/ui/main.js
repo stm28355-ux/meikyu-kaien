@@ -4,7 +4,7 @@ import * as S from '../core/sim.js';
 import {
   TICK_MS, MONSTERS, MONSTER_IDS, HEROES, HERO_IDS, ROUTES, STANCES, STANCE_IDS, STATUS, FAMILY, REACH, RARITY,
   AD_LENGTHS, MAX_RANK, SHOUT_FULL, FAME_STEPS, RANK_MAX, gachaPrice, DEX_SIZE, LV_MAX, FEED_LV,
-  CHAPTERS, SIZES, BOSS_REWARDS, stanceOpen, placeCap, partySize, START_TICKETS,
+  CHAPTERS, SIZES, BOSS_REWARDS, stanceOpen, placeCap, partySize, START_TICKETS, lvCost,
 } from '../core/data.js';
 import { now, TEST, skip, setSpeed, getSpeed, resetTestClock } from './clock.js';
 import {
@@ -44,6 +44,13 @@ const app = {
   lastSide: '',
 
   fmt(n) { return Math.floor(n).toLocaleString('ja-JP'); },
+  // ボタンの中の大きな数は縮める（1.2万・3.4億）
+  short(n) {
+    n = Math.floor(n);
+    if (n >= 1e8) return `${+(n / 1e8).toFixed(n >= 1e9 ? 0 : 1)}億`;
+    if (n >= 1e4) return `${+(n / 1e4).toFixed(n >= 1e5 ? 0 : 1)}万`;
+    return n.toLocaleString('ja-JP');
+  },
   frac() { return Math.max(0, Math.min(0.999, (now() - this.s.clockMs) / TICK_MS)); },
 
   update() {
@@ -84,7 +91,7 @@ const app = {
         toast(`大物を追い返した！${nk ? `（次の当たりは評判${MONSTERS[nk].tier}から）` : ''}`);
       } else if (e.kind === 'rank') {
         play('rank');
-        toast(`評判が <b>${e.rank}</b> に上がりました！ 冒険者が増え、召喚に新しい魔物が出ます${e.grew ? '。迷宮が広がりました' : ''}（札+1）`);
+        toast(rankNews(e.rank));
         refreshSide(true);
         setTimeout(maybeStory, 1200);
       } else if (e.kind === 'drop') play('drop');
@@ -642,6 +649,7 @@ function refreshSide(force = false) {
     $('next-boss').innerHTML = tb === 0 ? '<b class="boss-now">次は大物！</b>' : `大物まで ${tb} 組`;
     const rr = routeRow();
     const imm = (r) => HEROES[r.type].immune.length ? `（${HEROES[r.type].immune.map((x) => STATUS[x].not).join('・')}）` : '';
+    $('next-hint').title = rr ? `${HEROES[rr.type].name}：${ROUTES[rr.rule]}${imm(rr)}` : '';
     $('next-hint').innerHTML = rr ? `<b>${rr.boss ? '大物の' : ''}${HEROES[rr.type].name}</b>：${ROUTES[rr.rule]}${imm(rr)}`
       : tab === 'next' ? '数字は、いまの組み方で驚く見込み／元気。押すと通る道が出る。'
         : `評判${s.rank}の冒険者がひとりで通ったとき。押すと通る道が出る。`;
@@ -665,7 +673,8 @@ function refreshSide(force = false) {
   const sb = $('shout-row').querySelector('button');
   sb.classList.toggle('ready', ready);
   sb.disabled = !ready;
-  sb.querySelector('small').textContent = ready ? '押すと、中の冒険者みんなが驚く' : '驚かせるほどたまる';
+  sb.title = ready ? '押すと、中の冒険者みんなが驚く' : `冒険者を驚かせるほどたまる（あと ${SHOUT_FULL - s.shout} 回）`;
+  sb.querySelector('small').textContent = ready ? '押すと、みんなが驚く' : `あと ${SHOUT_FULL - s.shout} 回`;
   sb.querySelector('.shout-bar i').style.width = `${Math.round((s.shout / SHOUT_FULL) * 100)}%`;
 
   // くわしく（手持ちに乗せた魔物 → 選んだ手持ち → 選んだマス の順に出す）
@@ -684,6 +693,8 @@ function refreshSide(force = false) {
     ti.querySelector('[data-act="level"]')?.addEventListener('click', (e) => { if (app.act((st) => S.levelUp(st, e.currentTarget.dataset.k))) play('level'); });
     ti.querySelector('[data-act="merge"]')?.addEventListener('click', (e) => mergeKey(e.currentTarget.dataset.key));
     ti.querySelector('[data-act="feed"]')?.addEventListener('click', (e) => feedKey(e.currentTarget.dataset.key));
+    ti.querySelector('[data-act="feedall"]')?.addEventListener('click', (e) => feedKey(e.currentTarget.dataset.key, true));
+    ti.querySelector('[data-act="levelmax"]')?.addEventListener('click', (e) => levelMax(e.currentTarget.dataset.k));
   });
 
   // 手持ち（同じ物はまとめる）
@@ -727,7 +738,12 @@ function refreshSide(force = false) {
 
 // 魔力の要るボタン：足りないあいだは押せない（作り直さずに書き換える）
 function updateCosts(root) {
-  for (const b of root.querySelectorAll('[data-cost]')) b.disabled = app.s.magic < Number(b.dataset.cost);
+  for (const b of root.querySelectorAll('[data-cost]')) {
+    const short = Number(b.dataset.cost) - Math.floor(app.s.magic);
+    if (b.dataset.tip === undefined) b.dataset.tip = b.title;
+    b.disabled = short > 0;
+    b.title = short > 0 ? `魔力が足りません（あと ${app.fmt(short)}）` : b.dataset.tip;
+  }
 }
 
 function monDetail(s, k, r = 1) {
@@ -747,12 +763,21 @@ function monDetail(s, k, r = 1) {
     ${weakBy || toughBy ? `<p class="mon-line who">${weakBy ? `苦手 ${weakBy}` : ''}${toughBy ? `　平気 ${toughBy}` : ''}</p>` : ''}`;
 }
 
+// いまの魔力で上げられるレベルの数
+function levelsAffordable(s, k) {
+  let lv = s.dex[k].lv, m = s.magic, n = 0;
+  while (lv < LV_MAX) { const c = lvCost(k, lv); if (m < c) break; m -= c; lv++; n++; }
+  return n;
+}
+
 function levelBtn(s, k) {
   const d = s.dex[k];
   if (!d) return '';
-  if (d.lv >= LV_MAX) return '<p class="hint">レベルはいちばん上です</p>';
+  if (d.lv >= LV_MAX) return '<span class="hint">レベルはいちばん上（30）</span>';
   const cost = S.levelCost(s, k);
-  return `<button class="btn primary" data-act="level" data-k="${k}" data-cost="${cost}" ${s.magic < cost ? 'disabled' : ''}>レベルを上げる（<span class="ico-magic"></span>${app.fmt(cost)}）<small>Lv${d.lv}→${d.lv + 1}</small></button>`;
+  const n = levelsAffordable(s, k);
+  return `<button class="btn primary" data-act="level" data-k="${k}" data-cost="${cost}" ${s.magic < cost ? 'disabled' : ''} title="レベルを上げる（Lv${d.lv}→${d.lv + 1}、魔力 ${app.fmt(cost)}）。同じ魔物みんなに効く">Lv+1（<span class="ico-magic"></span>${app.short(cost)}）</button>`
+    + (n >= 2 ? `<button class="btn" data-act="levelmax" data-k="${k}" title="いまの魔力で上げられるだけ上げる（Lv${d.lv}→${d.lv + n}）">Lv${d.lv + n}まで</button>` : '');
 }
 
 function mergeKey(key) {
@@ -767,11 +792,18 @@ function mergeKey(key) {
   refreshSide(true);
 }
 
-function feedKey(key) {
+function levelMax(k) {
+  const lv = app.s.dex[k].lv;
+  if (!app.act((st) => { let n = 0; while (S.levelUp(st, k)) n++; return n > 0; })) return;
+  play('level');
+  toast(`${MONSTERS[k].name}が Lv<b>${lv}</b> → Lv<b>${app.s.dex[k].lv}</b> になりました`, k);
+}
+
+function feedKey(key, all = false) {
   const [k, rs] = key.split(':');
   const r = Number(rs);
   const lv = app.s.dex[k].lv;
-  if (!app.act((st) => S.feed(st, k, r))) return;
+  if (!app.act((st) => { let n = 0; while (S.feed(st, k, r)) { n++; if (!all) break; } return n > 0; })) return;
   play('level');
   if (invIndex(key) < 0) { if (app.selInv === key) app.selInv = null; if (app.hoverInv === key) app.hoverInv = null; }
   toast(`${MONSTERS[k].name}が Lv<b>${lv}</b> → Lv<b>${app.s.dex[k].lv}</b> になりました（みんなに効きます）`, k);
@@ -783,9 +815,11 @@ function invHtml(s, key) {
   const r = Number(rs);
   const n = s.inv.filter((x) => x.k === k && x.r === r).length;
   const next = r < MAX_RANK ? `<small class="hint">${n >= 3 ? '3つあるので★を上げられます' : `あと${3 - n}つで★${r + 1}`}</small>` : '';
-  const up = S.canMerge(s, k, r) ? `<button class="btn merge-one" data-act="merge" data-key="${key}">3つ重ねて★${r + 1}に</button>` : '';
-  const feed = S.canFeed(s, k, r) ? `<button class="btn feed" data-act="feed" data-key="${key}" title="この1つを食べさせて、${MONSTERS[k].name}みんなのレベルを上げる">食べさせて Lv+${Math.min(FEED_LV[r - 1], LV_MAX - s.dex[k].lv)}</button>` : '';
-  return { title: `くわしく <small>手持ち ×${n} ${next}</small>`, html: `${monDetail(s, k, r)}<div class="row-btns">${up}${levelBtn(s, k)}${feed}</div>` };
+  const up = S.canMerge(s, k, r) ? `<button class="btn merge-one" data-act="merge" data-key="${key}" title="3つ重ねて★${r + 1}にする（1回の驚き ${S.monPower(s, k, r + 1)}）">★${r + 1}に</button>` : '';
+  const room = LV_MAX - s.dex[k].lv;
+  const feed = S.canFeed(s, k, r) ? `<button class="btn feed" data-act="feed" data-key="${key}" title="この1つを食べさせて、${MONSTERS[k].name}みんなのレベルを上げる">食べる +${Math.min(FEED_LV[r - 1], room)}</button>`
+    + (n > 1 && room > FEED_LV[r - 1] ? `<button class="btn feed" data-act="feedall" data-key="${key}" title="この段の${n}つを全部食べさせる">全部 +${Math.min(FEED_LV[r - 1] * n, room)}</button>` : '') : '';
+  return { title: `くわしく <small>手持ち ×${n} ${next}</small>`, html: `${monDetail(s, k, r)}<div class="row-btns">${levelBtn(s, k)}${feed}${up}</div>` };
 }
 
 function tileHtml(s, c) {
@@ -828,17 +862,17 @@ function showGacha(results = null) {
       <div class="g-pity">${unowned.length ? `あと <b>${S.pityLeft(s)}</b> 回で、まだいない魔物が必ず出ます` : 'いまの評判で出る魔物は、全部そろいました'}</div>
     </div>`;
   const poolHtml = `<div class="g-pool">${pool.map((k) => s.dex[k] ? `<span class="g-pool-m ${rarFrame(k)}" title="${MONSTERS[k].name}">${monImg(k)}</span>` : `<span class="g-pool-m ${rarFrame(k)}" title="まだいない魔物">${shadowImg(k)}</span>`).join('')}</div>
-    <p class="hint">同じ魔物が出たら手持ちに増えます。3つ重ねると★が上がります。評判が上がると、出る魔物が増えます。</p>`;
+    <p class="hint">同じ魔物が出たら手持ちに増えます。3つ重ねると★が上がり、あまりは食べさせてレベルを上げられます。${MONSTER_IDS.some((k) => !MONSTERS[k].boss && MONSTERS[k].tier > s.rank) ? '評判が上がると、出る魔物が増えます。' : '召喚に出る魔物は、これで全部です。'}</p>`;
   showDialog(`<h2>召喚 <small>魔物を呼ぶ</small></h2>
     ${results ? '<div id="g-show"></div><p class="g-sum" id="g-sum"></p>' : info + poolHtml}
     <div class="g-btns ${results ? 'wait' : ''}">
       <div class="g-col"><span class="g-col-h"><i class="ico-ticket"></i>札 <b>${s.tickets}</b>枚</span>
-        <button class="btn g-btn" data-how="ticket" ${s.tickets < 1 ? 'disabled' : ''}>1回<small><i class="ico-ticket"></i>1枚</small></button>
-        <button class="btn g-btn ${s.tickets >= 10 ? 'primary' : ''}" data-how="ticket10" ${s.tickets < 10 ? 'disabled' : ''}>10回<small><i class="ico-ticket"></i>10枚</small></button>
+        <button class="btn g-btn" data-how="ticket" ${s.tickets < 1 ? 'disabled title="札がありません"' : ''}>1回<small><i class="ico-ticket"></i>1枚</small></button>
+        <button class="btn g-btn ${s.tickets >= 10 ? 'primary' : ''}" data-how="ticket10" ${s.tickets < 10 ? `disabled title="札が足りません（10枚いる。あと${10 - s.tickets}枚）"` : ''}>10回<small><i class="ico-ticket"></i>10枚</small></button>
       </div>
       <div class="g-col"><span class="g-col-h">${ico}魔力</span>
-        <button class="btn g-btn" data-how="one" ${s.magic < gachaPrice(s.rank) ? 'disabled' : ''}>1回<small>${ico}${app.fmt(gachaPrice(s.rank))}</small></button>
-        <button class="btn g-btn ${s.tickets < 10 ? 'primary' : ''}" data-how="ten" ${s.magic < gachaPrice(s.rank, true) ? 'disabled' : ''}>10回<small>${ico}${app.fmt(gachaPrice(s.rank, true))}（1回分おまけ）</small></button>
+        <button class="btn g-btn" data-how="one" ${s.magic < gachaPrice(s.rank) ? 'disabled title="魔力が足りません"' : ''}>1回<small>${ico}${app.fmt(gachaPrice(s.rank))}</small></button>
+        <button class="btn g-btn ${s.tickets < 10 ? 'primary' : ''}" data-how="ten" ${s.magic < gachaPrice(s.rank, true) ? 'disabled title="魔力が足りません"' : ''}>10回<small>${ico}${app.fmt(gachaPrice(s.rank, true))}（1回分おまけ）</small></button>
       </div>
     </div>`, [{ label: '閉じる' }]);
   $('dialog').classList.add('wide', 'gacha-dlg');
@@ -864,6 +898,18 @@ function showGacha(results = null) {
 }
 
 // ---- 道のり（目標）と節目の場面 ----
+
+// 評判が上がったお知らせ：その評判で開いた物だけを書く
+function rankNews(r) {
+  const u = unlocksOf(r);
+  const got = [`一団が${u.party}人に`, `置ける魔物が${u.cap}に`];
+  if (u.mons.length) got.push(`召喚に新しい魔物${u.mons.length}`);
+  if (u.heroes.length) got.push(`${u.heroes.map((h) => HEROES[h].name).join('・')}が来る`);
+  if (u.stances.length) got.push(`作戦「${u.stances.map((id) => STANCES[id].name).join('・')}」`);
+  if (u.size) got.push(`迷宮が${u.size[1]}×${u.size[2]}に`);
+  if (u.boss.length) got.push('次の大物の当たり');
+  return `評判が <b>${r}</b> に上がりました！ ${got.join('・')}（札+1）`;
+}
 
 // その評判で開く物
 function unlocksOf(r) {
@@ -1013,6 +1059,7 @@ function showDex(focus = null) {
   $('dialog').classList.add('wide');
   for (const b of $('dialog').querySelectorAll('.dex-cell[data-k]')) b.addEventListener('click', () => showDex(b.dataset.k));
   $('dialog').querySelector('[data-act="level"]')?.addEventListener('click', (e) => { if (app.act((st) => S.levelUp(st, e.currentTarget.dataset.k))) { play('level'); showDex(focus); } });
+  $('dialog').querySelector('[data-act="levelmax"]')?.addEventListener('click', (e) => { levelMax(e.currentTarget.dataset.k); showDex(focus); });
 }
 
 // ---- お知らせ ----
@@ -1055,7 +1102,7 @@ function showAway(sum) {
   if (!sum || (sum.parties <= 0 && !sum.bag)) return;
   const capped = sum.awayMs > sum.countedMs;
   const b = sum.bag;
-  showDialog(`<h2>おかえりなさい</h2>
+  showDialog(`<img class="dlg-face" src="${spriteUrl('clerk:true', clerkSprite(true))}" alt="" draggable="false"><h2>おかえりなさい</h2>
     <p>${sum.open ? '止まっていた' : '留守の'}間（${dur(sum.awayMs)}）に、冒険者の一団が <b>${app.fmt(sum.parties)}</b> 組来ました。</p>
     <ul class="away">
       <li>目を回して帰った冒険者 <b>${app.fmt(sum.dizzy)}</b> 人</li>
@@ -1073,7 +1120,7 @@ function showWelcome() {
 }
 
 function showHowto() {
-  showDialog(`<h2>新米魔王さま、ようこそ</h2>
+  showDialog(`<img class="dlg-face" src="${spriteUrl('clerk:true', clerkSprite(true))}" alt="" draggable="false"><h2>新米魔王さま、ようこそ</h2>
     <p>冒険者を驚かせて、目を回して帰ってもらうダンジョンです。驚きが魔力になります。</p>
     <ol class="howto">
       <li>岩をなぞって床を敷き、道を曲げて長くします。</li>
@@ -1158,6 +1205,22 @@ function initTest() {
   $('test-speed').textContent = `いま ×${getSpeed()}`;
 }
 
+// 今の状態を文字で返す（U12：AI が読める。マップは canvas なので）
+window.describeUI = () => {
+  const s = app.s;
+  if (!s) return '始まっていない';
+  const next = forecast().map((r) => `${r.boss ? '大物の' : ''}${HEROES[r.type].name}×${r.n} 見込み${r.total}/元気${r.hp}`).join('、');
+  const hand = [...new Set(s.inv.map((x) => `${MONSTERS[x.k].name}★${x.r}`))].join('、');
+  const placed = s.mons.map((m, c) => m && `${MONSTERS[m.k].name}★${m.r}@(${c % s.w},${Math.floor(c / s.w)})`).filter(Boolean).join('、');
+  return [
+    `評判${s.rank}（${s.fame}）・魔力${Math.floor(s.magic)}・札${s.tickets}・宣伝${s.ad.done ? 'なし' : `残り${Math.ceil(S.adLeftMs(s) / 60000)}分`}・一声${s.shout}/${SHOUT_FULL}・作戦${s.stance ? STANCES[s.stance].name : 'なし'}`,
+    `迷宮 ${s.w}×${s.h}・床${S.floorCount(s)}・置いた魔物${S.placedCount(s)}/${S.capOf(s)}：${placed || 'なし'}`,
+    `次の一団（大物まで${S.partiesToBoss(s.partyNo)}組）：${next}`,
+    `手持ち：${hand || 'なし'}`,
+    `中の冒険者${s.heroes.length}人・落とし物${s.drops.length}`,
+    `お知らせ：${$('overlay').hidden ? 'なし' : ($('dialog').querySelector('h2, .scene-title')?.textContent || '').trim()}`,
+  ].join('\n');
+};
 window.__mk = app; // 確かめ用
 window.__mkS = S;
 void AD_LENGTHS; void dropSprite;

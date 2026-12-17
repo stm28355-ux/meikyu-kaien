@@ -409,3 +409,38 @@ test('評判8の冒険者（8種類）も、どの組み方でも必ず帰る', 
   void HERO_IDS;
 });
 
+
+// ---- 見せる物の総点検：物語・表・呼び名が食い違わない ----
+import { readFileSync, readdirSync } from 'node:fs';
+
+test('節目の場面は、その評判で来る冒険者と開く作戦の名前を言う', () => {
+  for (const [id, h] of Object.entries(HEROES)) {
+    if (h.rank <= 1) continue;
+    const text = CHAPTERS[h.rank - 1].lines.map((l) => l[1]).join('') + CHAPTERS[h.rank - 1].title;
+    assert.ok(text.includes(h.name), `第${h.rank}話は${h.name}（${id}）のことを言う`);
+  }
+  for (const st of Object.values(STANCES)) {
+    if (!st.rank) continue;
+    assert.ok(CHAPTERS[st.rank - 1].lines.some((l) => l[1].includes(st.name)), `第${st.rank}話は作戦「${st.name}」のことを言う`);
+  }
+});
+
+test('大物の当たりは評判の順に開き、召喚には出ない。召喚に出る魔物はいまの評判まで', () => {
+  const tiers = BOSS_REWARDS.map((k) => MONSTERS[k].tier);
+  assert.deepEqual(tiers, [...tiers].sort((a, b) => a - b));
+  for (let rank = 1; rank <= RANK_MAX; rank++) {
+    const s = S.newGame(T0); s.rank = rank;
+    const pool = S.gachaPool(s);
+    assert.ok(pool.every((k) => !MONSTERS[k].boss && MONSTERS[k].tier <= rank));
+    assert.equal(pool.length, Object.values(MONSTERS).filter((m) => !m.boss && m.tier <= rank).length);
+  }
+});
+
+test('呼び名：画面の言葉に「勇者」は出ない（冒険者の1種類の勇者と第8話だけ）', () => {
+  const files = ['index.html', ...readdirSync('src/ui').filter((f) => f.endsWith('.js')).map((f) => `src/ui/${f}`)];
+  for (const f of files) assert.ok(!readFileSync(f, 'utf8').includes('勇者'), `${f} に「勇者」がある`);
+  CHAPTERS.forEach((ch, i) => {
+    if (i === 7) return; // 第8話：本物の勇者さまが遊びに来る
+    assert.ok(!(ch.title + ch.lines.map((l) => l[1]).join('')).includes('勇者'), `第${i + 1}話に「勇者」がある`);
+  });
+});

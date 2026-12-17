@@ -10,6 +10,9 @@
   - 遊ぶ：https://stm28355-ux.github.io/meikyu-kaien/ （Chrome・Edge）
 - 決まりは docs/design.md
 
+- 工程6 途中（0.5.1、12/17 23:00）：UI の採点と直し11個・見せる物の総点検（テスト28個）。次は下請けの確かめ
+  - 採点の結果：scratchpad の ui/report-0.5.0.md（リポジトリの外）
+
 ## 次
 
 1. 工程6 整え：game-ui の採点（タブと小窓、画面の大きさ4つ）、見せる物の総点検、下請けの確かめ（docs/review-<版>.md）
@@ -17,7 +20,7 @@
 
 ## 道具
 
-- `npm test`：心臓部のテスト（25個）
+- `npm test`：心臓部と見せる物のテスト（28個）
 - `node tools/serve.mjs [port]`：確かめ用のサーバー（/meikyu-kaien/... の形でも開ける）
 - `node tools/game-check.mjs --browser chrome|edge [--hide 秒] [--shots <dir>]`：画面ありのブラウザでゲームの小窓を確かめる（窓が画面に出る）
 - `node tools/bot.mjs --days 14 [--trace]`：1日の遊び方を早送り
