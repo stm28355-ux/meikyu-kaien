@@ -228,6 +228,12 @@ test('召喚：同じ種なら同じ結果。10回でまだいない魔物が必
   assert.equal(s.tickets, START_TICKETS);
   assert.equal(S.gacha(s, 'ticket').length, 1);
   assert.equal(s.tickets, START_TICKETS - 1);
+  s.tickets = 9;
+  assert.equal(S.gacha(s, 'ticket10'), null, '札10回は10枚いる');
+  assert.equal(s.tickets, 9);
+  s.tickets = 12;
+  assert.equal(S.gacha(s, 'ticket10').length, 10);
+  assert.equal(s.tickets, 2, '札10回はおまけなしで10枚');
   s.tickets = 0;
   assert.equal(S.gacha(s, 'ticket'), null);
   void PITY;

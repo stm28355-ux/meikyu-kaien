@@ -422,6 +422,15 @@ function gain(s, h, amount) {
   if (p) p.sum.magic += amount;
 }
 
+// 魔物の強さ：苦手・好物・連鎖・作戦の前の1回の驚き（★とレベルは入る）。手持ちと見る欄に出す
+export function monPower(s, k, r = 1) {
+  const lv = s.dex[k]?.lv || 1;
+  let a = MONSTERS[k].pow * 100;
+  a = Math.floor((a * STAR_PCT[r - 1]) / 100);
+  a = Math.floor((a * lvPct(lv)) / 100);
+  return Math.max(1, Math.floor(a / 100));
+}
+
 export function surpriseAmount(s, h, it, first, combo) {
   const def = MONSTERS[it.k];
   const hero = HEROES[h.type];
@@ -773,10 +782,10 @@ function pullOne(s) {
   return { k, isNew };
 }
 
-// how: 'one'（魔力1回）・'ten'（魔力10回）・'ticket'（札1枚で1回）
+// how: 'one'（魔力1回）・'ten'（魔力10回）・'ticket'（札1枚で1回）・'ticket10'（札10枚で10回、おまけなし）
 export function gacha(s, how) {
-  const n = how === 'ten' ? 10 : 1;
-  if (how === 'ticket') { if (s.tickets < 1) return null; s.tickets--; }
+  const n = how === 'ten' || how === 'ticket10' ? 10 : 1;
+  if (how === 'ticket' || how === 'ticket10') { if (s.tickets < n) return null; s.tickets -= n; }
   else {
     const price = gachaPrice(s.rank, how === 'ten');
     if (s.magic < price) return null;

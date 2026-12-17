@@ -3,7 +3,7 @@ import { VERSION } from '../version.js';
 import * as S from '../core/sim.js';
 import {
   TICK_MS, MONSTERS, MONSTER_IDS, HEROES, ROUTES, STANCES, STANCE_IDS, STATUS, FAMILY, REACH, RARITY,
-  AD_LENGTHS, MAX_RANK, SHOUT_FULL, FAME_STEPS, RANK_MAX, gachaPrice, DEX_SIZE, LV_MAX, lvPct, STAR_PCT,
+  AD_LENGTHS, MAX_RANK, SHOUT_FULL, FAME_STEPS, RANK_MAX, gachaPrice, DEX_SIZE, LV_MAX,
 } from '../core/data.js';
 import { now, TEST, skip, setSpeed, getSpeed, resetTestClock } from './clock.js';
 import {
@@ -14,6 +14,7 @@ import { monSprite, monShadow, heroSprite, lordSprite, dropSprite, spriteUrl, ha
 import { pipSupported, openPip, updatePipHud } from './pip.js';
 import { wake, play, setAudio } from './audio.js';
 import { GLOSSARY } from './text.js';
+import { runSummon } from './summon.js';
 
 const $ = (id) => document.getElementById(id);
 const FRAME_MS = 1000 / 30;
@@ -31,6 +32,7 @@ const app = {
   adEndGlow: false,
   sel: -1,         // 選んだマス
   selInv: null,    // 選んだ手持ち 'k:r'
+  hoverInv: null,  // 手持ちの上にあるマウス 'k:r'（くわしくの欄に出す）
   hover: -1,
   hoverDrop: -1,
   paint: null,     // マップをなぞる：{ mode: 'dig'|'fill'|'move', from, moved }
@@ -438,15 +440,28 @@ function mapHint() {
   el.innerHTML = t;
 }
 
-// 手持ちをマスへドラッグして置く
+// 手持ちをマスへドラッグして置く。
+// 画像はブラウザ自体のドラッグを始めないようにする（始まると指を離した合図が来ず、影が残る：0.3.0 の不具合）
 function initHandDrag() {
   let d = null;
+  const end = () => { d?.ghost?.remove(); d = null; };
+  document.addEventListener('dragstart', (e) => e.preventDefault());
   $('hand-list').addEventListener('pointerdown', (e) => {
-    const chip = e.target.closest('.chip'); if (!chip) return;
-    d = { key: chip.dataset.key, x: e.clientX, y: e.clientY, ghost: null, src: chip.querySelector('img')?.src };
+    if (e.button !== 0) return;
+    const chip = e.target.closest('.hcard'); if (!chip) return;
+    end();
+    d = { key: chip.dataset.key, x: e.clientX, y: e.clientY, ghost: null, src: chip.querySelector('img')?.src, id: e.pointerId };
   });
+  const cancel = () => {
+    if (d?.ghost) { app.selInv = null; app.dirty = true; refreshSide(true); mapHint(); }
+    end();
+  };
+  document.addEventListener('pointercancel', cancel);
+  window.addEventListener('blur', cancel);
   document.addEventListener('pointermove', (e) => {
-    if (!d) return;
+    if (!d || e.pointerId !== d.id) return;
+    if (!(e.buttons & 1)) { cancel(); return; } // 離したのに合図が来なかった
+
     if (!d.ghost && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) {
       d.ghost = document.createElement('img');
       d.ghost.src = d.src; d.ghost.className = 'drag-ghost';
@@ -456,7 +471,7 @@ function initHandDrag() {
     if (d.ghost) { d.ghost.style.left = `${e.clientX}px`; d.ghost.style.top = `${e.clientY}px`; }
   });
   document.addEventListener('pointerup', (e) => {
-    if (!d) return;
+    if (!d || e.pointerId !== d.id) return;
     const was = d; d = null;
     if (!was.ghost) return;
     was.ghost.remove();
@@ -536,21 +551,21 @@ function refreshHud(force = false) {
 
 const stars = (r) => '★'.repeat(r);
 function monImg(k, cls = '') {
-  return `<img class="spr ${cls}" src="${spriteUrl(`m:${k}`, monSprite(k))}" alt="">`;
+  return `<img class="spr ${cls}" src="${spriteUrl(`m:${k}`, monSprite(k))}" alt="" draggable="false">`;
 }
 function shadowImg(k, cls = '') {
-  return `<img class="spr ${cls}" src="${spriteUrl(`s:${k}`, monShadow(k))}" alt="">`;
+  return `<img class="spr ${cls}" src="${spriteUrl(`s:${k}`, monShadow(k))}" alt="" draggable="false">`;
 }
 function heroImg(type, boss = false) {
-  return `<img class="spr hero ${boss ? 'boss' : ''}" src="${spriteUrl(`h:${type}:${boss}`, heroSprite(type, boss))}" alt="">`;
+  return `<img class="spr hero ${boss ? 'boss' : ''}" src="${spriteUrl(`h:${type}:${boss}`, heroSprite(type, boss))}" alt="" draggable="false">`;
 }
 const statusTag = (st) => `<span class="st" style="--c:${STATUS[st].color}">${STATUS[st].name}</span>`;
 const famTag = (f) => `<span class="fam" style="--c:${FAMILY[f].color}">${FAMILY[f].name}</span>`;
 const rarFrame = (k) => `rar${MONSTERS[k].rar}`;
 
-function reachMini(reach) {
+function reachMini(reach, cls = '') {
   const cells = REACH[reach].cells;
-  let html = '<span class="reach-mini">';
+  let html = `<span class="reach-mini ${cls}" title="届く所：${REACH[reach].name}">`;
   for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) {
     const on = cells.some(([a, b]) => a === x && b === y);
     html += `<i class="${on ? (x === 0 && y === 0 ? 'me' : 'on') : ''}"></i>`;
@@ -595,7 +610,8 @@ function refreshSide(force = false) {
 
   // 作戦と一声
   part('stance', String(s.stance), force, () => {
-    $('stance-list').innerHTML = STANCE_IDS.map((id) => `<button class="cmd ${s.stance === id ? 'on' : ''}" data-id="${id}"><i class="ico-stance-${id}"></i><span><b>${STANCES[id].name}</b><small>${STANCES[id].text}</small></span></button>`).join('');
+    $('stance-list').innerHTML = STANCE_IDS.map((id) => `<button class="cmd ${s.stance === id ? 'on' : ''}" data-id="${id}" title="${STANCES[id].text}"><i class="ico-stance-${id}"></i><b>${STANCES[id].name}</b></button>`).join('');
+    $('stance-text').textContent = s.stance ? STANCES[s.stance].text : '作戦を1つ選ぶと、変えるまで続きます';
     for (const b of $('stance-list').querySelectorAll('button')) b.addEventListener('click', () => { play('click'); app.act((st) => S.setStance(st, b.dataset.id)); });
     $('shout-row').innerHTML = `<button class="shout-btn"><img src="${spriteUrl('lord:true', lordSprite(true))}" alt=""><span><b>魔王の一声</b><small></small></span><span class="shout-bar"><i></i></span></button>`;
     $('shout-row').querySelector('button').addEventListener('click', () => app.shout());
@@ -607,11 +623,13 @@ function refreshSide(force = false) {
   sb.querySelector('small').textContent = ready ? '押すと、中の勇者みんなが驚く' : '驚かせるほどたまる';
   sb.querySelector('.shout-bar i').style.width = `${Math.round((s.shout / SHOUT_FULL) * 100)}%`;
 
-  // マス
+  // くわしく（手持ちに乗せた魔物 → 選んだ手持ち → 選んだマス の順に出す）
   const c = app.sel;
   const it = c >= 0 ? s.mons[c] : null;
-  part('tile', [c, s.ver, c >= 0 ? s.floor[c] : '', it ? `${it.k}${it.r}${s.dex[it.k]?.lv}` : '', c >= 0 && !it && s.floor[c] ? S.fillBlock(s, c) : '', S.floorCount(s)].join('|'), force, () => {
-    const t = tileHtml(s, c);
+  const invKey = app.hoverInv || app.selInv;
+  const ik = invKey ? invKey.split(':')[0] : '';
+  part('tile', [c, s.ver, invKey, ik ? s.dex[ik]?.lv : '', c >= 0 ? s.floor[c] : '', it ? `${it.k}${it.r}${s.dex[it.k]?.lv}` : '', c >= 0 && !it && s.floor[c] ? S.fillBlock(s, c) : '', S.floorCount(s)].join('|'), force, () => {
+    const t = invKey ? invHtml(s, invKey) : tileHtml(s, c);
     $('tile-title').innerHTML = t.title;
     $('tile-info').innerHTML = t.html;
     const ti = $('tile-info');
@@ -619,6 +637,7 @@ function refreshSide(force = false) {
     ti.querySelector('[data-act="fill"]')?.addEventListener('click', () => { if (app.act((st) => S.fill(st, app.sel))) play('fill'); });
     ti.querySelector('[data-act="unplace"]')?.addEventListener('click', () => { app.act((st) => S.unplace(st, app.sel)); play('click'); });
     ti.querySelector('[data-act="level"]')?.addEventListener('click', (e) => { if (app.act((st) => S.levelUp(st, e.currentTarget.dataset.k))) play('level'); });
+    ti.querySelector('[data-act="merge"]')?.addEventListener('click', (e) => mergeKey(e.currentTarget.dataset.key));
   });
 
   // 手持ち（同じ物はまとめる）
@@ -632,19 +651,29 @@ function refreshSide(force = false) {
       if (g) g.n++; else groups.push({ key: key2, k: x.k, r: x.r, n: 1 });
     }
     groups.sort((a, b) => MONSTER_IDS.indexOf(a.k) - MONSTER_IDS.indexOf(b.k) || b.r - a.r);
-    $('hand-list').innerHTML = groups.length ? groups.map((g) => `<button class="chip ${rarFrame(g.k)} ${app.selInv === g.key ? 'on' : ''}" data-key="${g.key}" title="${MONSTERS[g.k].name}${stars(g.r)}">${monImg(g.k)}<span>${MONSTERS[g.k].name}<small>${stars(g.r)}${g.n > 1 ? ` ×${g.n}` : ''}</small></span></button>`).join('')
+    $('hand-list').innerHTML = groups.length ? groups.map((g) => `<button class="hcard ${rarFrame(g.k)} ${app.selInv === g.key ? 'on' : ''} ${MONSTERS[g.k].reach === 'step' ? 'step' : ''}" data-key="${g.key}" aria-label="${MONSTERS[g.k].name}${stars(g.r)}">
+        <span class="hc-img">${monImg(g.k)}<span class="hc-star r${g.r}">${stars(g.r)}</span>${g.n > 1 ? `<em>×${g.n}</em>` : ''}</span>
+        ${S.canMerge(s, g.k, g.r) ? `<span class="hc-up" data-merge title="3つ重ねて★${g.r + 1}にする">★↑</span>` : ''}
+        <span class="hc-pow">${reachMini(MONSTERS[g.k].reach, 'tiny')}<b>${S.monPower(s, g.k, g.r)}</b></span>
+      </button>`).join('')
       : '<p class="hint">手持ちはありません。上の「召喚」で魔物を呼べます。</p>';
-    for (const b of $('hand-list').querySelectorAll('.chip')) {
-      b.addEventListener('click', () => {
+    for (const b of $('hand-list').querySelectorAll('.hcard')) {
+      b.addEventListener('click', (e) => {
         if (suppressClick) { suppressClick = false; return; }
+        if (e.target.closest('[data-merge]')) { mergeKey(b.dataset.key); return; }
         app.selInv = app.selInv === b.dataset.key ? null : b.dataset.key;
         app.sel = -1; app.dirty = true; refreshSide(true); mapHint();
       });
+      b.addEventListener('pointerenter', () => { app.hoverInv = b.dataset.key; refreshSide(); });
+      b.addEventListener('pointerleave', () => { if (app.hoverInv === b.dataset.key) { app.hoverInv = null; refreshSide(); } });
     }
-    const merges = [];
-    for (const k of MONSTER_IDS) for (let r = 1; r < MAX_RANK; r++) if (S.canMerge(s, k, r)) merges.push([k, r]);
-    $('merge-list').innerHTML = merges.map(([k, r]) => `<button class="btn merge" data-k="${k}" data-r="${r}">${monImg(k, 'tiny')} ${MONSTERS[k].name}${stars(r)} を3つ重ねる → ${stars(r + 1)}</button>`).join('');
-    for (const b of $('merge-list').querySelectorAll('button')) b.addEventListener('click', () => { app.act((st) => S.merge(st, b.dataset.k, Number(b.dataset.r))); play('level'); });
+    let nm = 0;
+    for (const k of MONSTER_IDS) for (let r = 1; r < MAX_RANK; r++) if (S.canMerge(s, k, r)) nm++;
+    $('merge-list').innerHTML = nm ? `<button class="btn merge" id="merge-all">★を上げられる魔物を全部重ねる（${nm}）</button>` : '';
+    $('merge-all')?.addEventListener('click', () => {
+      app.act((st) => { let any = false; for (let r = 1; r < MAX_RANK; r++) for (const k of MONSTER_IDS) while (S.canMerge(st, k, r)) { S.merge(st, k, r); any = true; } return any; });
+      play('level'); toast('★を上げました');
+    });
   });
 
   updateCosts(document);
@@ -659,17 +688,15 @@ function monDetail(s, k, r = 1) {
   const M = MONSTERS[k];
   const d = s.dex[k];
   const lv = d?.lv || 1;
-  const amount = Math.max(1, Math.floor((M.pow * STAR_PCT[r - 1] * lvPct(lv)) / 10000));
+  const amount = S.monPower(s, k, r);
   const weakBy = Object.keys(HEROES).filter((t) => HEROES[t].weak === M.fam).map((t) => heroImg(t)).join('');
   const toughBy = Object.keys(HEROES).filter((t) => HEROES[t].tough === M.fam).map((t) => heroImg(t)).join('');
   return `<div class="mon-head"><span class="mon-big ${rarFrame(k)}">${monImg(k, 'big')}</span><div>
-      <p class="mon-name"><b>${M.name}</b> <small class="rar-name" style="--c:${RARITY[M.rar].color}">${RARITY[M.rar].name}</small> ${r > 1 ? `<span class="gold">${stars(r)}</span>` : ''}</p>
-      <p>${famTag(M.fam)} Lv <b>${lv}</b></p>
-      <p class="mon-stat">1回 <b>${amount}</b>　<small>${(M.every / 10).toFixed(1)}秒ごと</small></p>
+      <p class="mon-name"><b>${M.name}</b> <small class="rar-name" style="--c:${RARITY[M.rar].color}">${RARITY[M.rar].name}</small> <span class="gold">${stars(r)}</span></p>
+      <p>${famTag(M.fam)} Lv <b>${lv}</b>　<small class="hint">届く所 <b>${REACH[M.reach].name}</b>${M.reach === 'step' ? '（床に置く）' : ''}</small></p>
+      <p class="mon-stat"><i class="ico-pow"></i>1回 <b>${amount}</b>　<small>${(M.every / 10).toFixed(1)}秒ごと</small></p>
     </div>${reachMini(M.reach)}</div>
-    <p class="mon-line">届く所：<b>${REACH[M.reach].name}</b>${M.reach === 'step' ? '<small>（踏ませる魔物。床に置く）</small>' : ''}</p>
-    ${M.applies ? `<p class="mon-line">付ける：${statusTag(M.applies)}${STATUS[M.applies].text ? `<small>${STATUS[M.applies].text}</small>` : ''}</p>` : ''}
-    ${M.likes.length ? `<p class="mon-line">好物：${M.likes.map(statusTag).join('')}<small>の勇者に2倍</small></p>` : ''}
+    ${M.applies || M.likes.length ? `<p class="mon-line">${M.applies ? `付ける ${statusTag(M.applies)}` : ''}${M.likes.length ? `${M.applies ? '　' : ''}好物 ${M.likes.map(statusTag).join('')}<small>の勇者に2倍</small>` : ''}</p>` : ''}
     ${weakBy || toughBy ? `<p class="mon-line who">${weakBy ? `苦手 ${weakBy}` : ''}${toughBy ? `　平気 ${toughBy}` : ''}</p>` : ''}`;
 }
 
@@ -681,16 +708,37 @@ function levelBtn(s, k) {
   return `<button class="btn primary" data-act="level" data-k="${k}" data-cost="${cost}" ${s.magic < cost ? 'disabled' : ''}>レベルを上げる（<span class="ico-magic"></span>${app.fmt(cost)}）<small>Lv${d.lv}→${d.lv + 1}</small></button>`;
 }
 
+function mergeKey(key) {
+  const [k, rs] = key.split(':');
+  const r = Number(rs);
+  if (!app.act((st) => S.merge(st, k, r))) return;
+  play('level');
+  const nk = `${k}:${r + 1}`;
+  if (app.selInv === key) app.selInv = invIndex(key) >= 0 ? key : nk;
+  if (app.hoverInv === key) app.hoverInv = null;
+  toast(`${MONSTERS[k].name}が <b>${stars(r + 1)}</b> になりました（1回の驚き <b>${S.monPower(app.s, k, r + 1)}</b>）`, k);
+  refreshSide(true);
+}
+
+function invHtml(s, key) {
+  const [k, rs] = key.split(':');
+  const r = Number(rs);
+  const n = s.inv.filter((x) => x.k === k && x.r === r).length;
+  const next = r < MAX_RANK ? `<small class="hint">${n >= 3 ? '3つあるので★を上げられます' : `あと${3 - n}つで★${r + 1}`}</small>` : '';
+  const up = S.canMerge(s, k, r) ? `<button class="btn merge-one" data-act="merge" data-key="${key}">3つ重ねて★${r + 1}に（1回 ${S.monPower(s, k, r + 1)}）</button>` : '';
+  return { title: `くわしく <small>手持ち ×${n} ${next}</small>`, html: `${monDetail(s, k, r)}<div class="row-btns">${up}${levelBtn(s, k)}</div>` };
+}
+
 function tileHtml(s, c) {
   const ico = '<span class="ico-magic"></span>';
   if (c < 0) {
-    return { title: 'マス', html: '<p class="hint">マスを押すと、ここに中身が出ます。</p><ul class="howto small"><li>岩をなぞる：床を敷いて道をのばす</li><li>右クリックでなぞる：床を埋める</li><li>手持ちを押してからマスを押す：魔物を置く</li><li>魔物をドラッグ：動かす</li></ul>' };
+    return { title: 'くわしく', html: '<p class="hint">マスや手持ちの魔物を押すと、ここに中身が出ます。</p><ul class="howto small"><li>岩をなぞる：床を敷いて道をのばす</li><li>右クリックでなぞる：床を埋める</li><li>手持ちをマスへドラッグ（押してからマスでも）：魔物を置く</li><li>魔物をドラッグ：動かす</li></ul>' };
   }
   const [x, y] = S.cellXY(s, c);
   const where = c === S.entryCell(s) ? '入口' : c === S.throneCell(s) ? '魔王の部屋の前' : '';
   const it = s.mons[c];
   if (it) {
-    return { title: `${MONSTERS[it.k].name}`, html: `${monDetail(s, it.k, it.r)}<div class="row-btns">${levelBtn(s, it.k)}<button class="btn" data-act="unplace">手持ちへ戻す</button></div>` };
+    return { title: 'くわしく <small>置いた魔物</small>', html: `${monDetail(s, it.k, it.r)}<div class="row-btns">${levelBtn(s, it.k)}<button class="btn" data-act="unplace">手持ちへ戻す</button></div>` };
   }
   if (s.floor[c]) {
     const why = S.fillBlock(s, c);
@@ -709,37 +757,51 @@ function tileHtml(s, c) {
 
 // ---- 召喚 ----
 
+let stopSummon = null;
 function showGacha(results = null) {
   const s = app.s;
+  stopSummon?.(); stopSummon = null;
   const pool = S.gachaPool(s);
   const unowned = pool.filter((k) => !s.dex[k]);
   const ico = '<span class="ico-magic"></span>';
-  const res = results ? `<div class="g-results ${results.length > 1 ? 'ten' : 'one'}">${results.map((r, i) => `<div class="g-card ${rarFrame(r.k)}" style="--d:${i * 140}ms"><div class="g-back"></div><div class="g-front">${monImg(r.k, 'big')}<b>${MONSTERS[r.k].name}</b>${r.isNew ? '<em class="new">NEW</em>' : '<small>★の材料</small>'}</div></div>`).join('')}</div>` : '';
-  showDialog(`<h2>召喚 <small>魔物を呼ぶ</small></h2>
-    <div class="g-top">
+  const info = `<div class="g-top">
       <div class="g-rates">${[1, 2, 3].map((r) => `<span class="rar-pill" style="--c:${RARITY[r].color}">${RARITY[r].name} ${RARITY[r].rate}%</span>`).join('')}</div>
       <div class="g-pity">${unowned.length ? `あと <b>${S.pityLeft(s)}</b> 回で、まだいない魔物が必ず出ます` : 'いまの評判で出る魔物は、全部そろいました'}</div>
-    </div>
-    <div class="g-pool">${pool.map((k) => s.dex[k] ? `<span class="g-pool-m ${rarFrame(k)}" title="${MONSTERS[k].name}">${monImg(k)}</span>` : `<span class="g-pool-m ${rarFrame(k)}" title="まだいない魔物">${shadowImg(k)}</span>`).join('')}</div>
-    <p class="hint">同じ魔物が出たら手持ちに増えます。3つ重ねると★が上がります。評判が上がると、出る魔物が増えます。</p>
-    ${res}
-    <div class="g-btns">
-      <button class="btn g-btn" data-how="ticket" ${s.tickets < 1 ? 'disabled' : ''}><i class="ico-ticket"></i>札で1回<small>のこり ${s.tickets}枚</small></button>
-      <button class="btn g-btn" data-how="one" ${s.magic < gachaPrice(s.rank) ? 'disabled' : ''}>1回<small>${ico}${app.fmt(gachaPrice(s.rank))}</small></button>
-      <button class="btn primary g-btn" data-how="ten" ${s.magic < gachaPrice(s.rank, true) ? 'disabled' : ''}>10回<small>${ico}${app.fmt(gachaPrice(s.rank, true))}（1回分おまけ）</small></button>
+    </div>`;
+  const poolHtml = `<div class="g-pool">${pool.map((k) => s.dex[k] ? `<span class="g-pool-m ${rarFrame(k)}" title="${MONSTERS[k].name}">${monImg(k)}</span>` : `<span class="g-pool-m ${rarFrame(k)}" title="まだいない魔物">${shadowImg(k)}</span>`).join('')}</div>
+    <p class="hint">同じ魔物が出たら手持ちに増えます。3つ重ねると★が上がります。評判が上がると、出る魔物が増えます。</p>`;
+  showDialog(`<h2>召喚 <small>魔物を呼ぶ</small></h2>
+    ${results ? '<div id="g-show"></div><p class="g-sum" id="g-sum"></p>' : info + poolHtml}
+    <div class="g-btns ${results ? 'wait' : ''}">
+      <div class="g-col"><span class="g-col-h"><i class="ico-ticket"></i>札 <b>${s.tickets}</b>枚</span>
+        <button class="btn g-btn" data-how="ticket" ${s.tickets < 1 ? 'disabled' : ''}>1回<small><i class="ico-ticket"></i>1枚</small></button>
+        <button class="btn g-btn ${s.tickets >= 10 ? 'primary' : ''}" data-how="ticket10" ${s.tickets < 10 ? 'disabled' : ''}>10回<small><i class="ico-ticket"></i>10枚</small></button>
+      </div>
+      <div class="g-col"><span class="g-col-h">${ico}魔力</span>
+        <button class="btn g-btn" data-how="one" ${s.magic < gachaPrice(s.rank) ? 'disabled' : ''}>1回<small>${ico}${app.fmt(gachaPrice(s.rank))}</small></button>
+        <button class="btn g-btn ${s.tickets < 10 ? 'primary' : ''}" data-how="ten" ${s.magic < gachaPrice(s.rank, true) ? 'disabled' : ''}>10回<small>${ico}${app.fmt(gachaPrice(s.rank, true))}（1回分おまけ）</small></button>
+      </div>
     </div>`, [{ label: '閉じる' }]);
   $('dialog').classList.add('wide', 'gacha-dlg');
   for (const b of $('dialog').querySelectorAll('.g-btn')) {
     b.addEventListener('click', () => {
       const got = app.act((st) => S.gacha(st, b.dataset.how));
-      if (!got) return;
-      showGacha(got);
-      const best = Math.max(...got.map((r) => MONSTERS[r.k].rar));
-      got.forEach((r, i) => setTimeout(() => play(MONSTERS[r.k].rar === 3 ? 'gold' : MONSTERS[r.k].rar === 2 ? 'silver' : 'flip'), 140 * i + 260));
-      if (got.some((r) => r.isNew)) setTimeout(() => play('new'), 140 * got.length + 400);
-      void best;
+      if (got) showGacha(got);
     });
   }
+  if (!results) return;
+  const btns = $('dialog').querySelector('.g-btns');
+  stopSummon = runSummon($('g-show'), results, {
+    play,
+    cardHtml: (r) => `${monImg(r.k, 'big')}<b>${MONSTERS[r.k].name}</b><span class="g-pow"><i class="ico-pow"></i>${S.monPower(s, r.k, 1)}</span>${r.isNew ? '<em class="new">NEW</em>' : '<small>★の材料</small>'}`,
+    onDone: () => {
+      btns.classList.remove('wait');
+      const nNew = results.filter((r) => r.isNew).length;
+      const best = Math.max(...results.map((r) => MONSTERS[r.k].rar));
+      $('g-sum').innerHTML = (nNew ? `<b class="new-sum">新しい仲間 ${nNew}体！</b>` : '新しい仲間はいませんでした。★の材料にしましょう') + (best === 3 ? '　<b class="gold">金が出た！</b>' : '');
+      refreshSide(true);
+    },
+  });
 }
 
 // ---- 図鑑 ----
@@ -769,6 +831,7 @@ function showDex(focus = null) {
 // ---- お知らせ ----
 
 function showDialog(html, buttons = [{ label: '閉じる', primary: true }], { closable = true } = {}) {
+  stopSummon?.(); stopSummon = null;
   const ov = $('overlay');
   $('dialog').className = 'dialog';
   $('dialog').innerHTML = html + `<div class="dlg-btns">${buttons.map((b, i) => `<button class="btn ${b.primary ? 'primary' : ''}" data-i="${i}">${b.label}</button>`).join('')}</div>`;
@@ -778,7 +841,7 @@ function showDialog(html, buttons = [{ label: '閉じる', primary: true }], { c
     btn.addEventListener('click', () => { const b = buttons[Number(btn.dataset.i)]; if (b.fn) b.fn(); else closeDialog(); });
   }
 }
-function closeDialog() { $('overlay').hidden = true; $('dialog').className = 'dialog'; }
+function closeDialog() { stopSummon?.(); stopSummon = null; $('overlay').hidden = true; $('dialog').className = 'dialog'; }
 
 let toastTimer = 0;
 function toast(html, k = null) {

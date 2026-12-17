@@ -110,6 +110,18 @@ export function play(kind, info = {}) {
     case 'new':
       [1047, 1319, 1568].forEach((f, i) => tone(f, i * 0.09, 0.2, { type: 'square', vol: 0.06 }));
       break;
+    case 'charge': // 魔法陣がたまる
+      tone(220, 0, 1.2, { type: 'sine', vol: 0.12, slide: 3 });
+      tone(330, 0.2, 1.0, { type: 'triangle', vol: 0.06, slide: 2.4 });
+      break;
+    case 'up': // 魔法陣の色が上がる
+      tone(988, 0, 0.12, { type: 'square', vol: 0.07 });
+      tone(1480, 0.08, 0.25, { type: 'sine', vol: 0.2 });
+      break;
+    case 'burst': // 札が出る光
+      tone(1760, 0, 0.3, { type: 'sine', vol: 0.12, slide: 0.5 });
+      tone(90, 0, 0.25, { type: 'sawtooth', vol: 0.08, slide: 0.5 });
+      break;
     default:
   }
 }
