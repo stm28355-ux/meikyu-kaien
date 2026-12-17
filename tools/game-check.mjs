@@ -1,6 +1,6 @@
 // ゲームの心臓部を、画面ありの Chrome・Edge で確かめる（窓が画面に出る）
 // node tools/game-check.mjs [--browser chrome|edge] [--shots <dir>] [--hide 秒]
-// 確かめること：小窓が開く・タブを裏にしても進む・小窓の号令がタブに出る・閉じたら「もう一度開く」・2つのタブ
+// 確かめること：小窓が開く・タブを裏にしても進む・小窓の一声と落とし物がタブに出る・閉じたら「もう一度開く」・2つのタブ
 import { launch, attach, sleep } from './cdp.mjs';
 import { serve } from './serve.mjs';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -83,20 +83,30 @@ try {
   await clickSel(tab, '#ad-start');
   await sleep(300);
   ok('宣伝が始まる', await tab.evaluate('!__mk.s.ad.done'));
-  // 号令を小窓から選ぶ
+  // 小窓で魔王の一声と落とし物を押す
   if (pip) {
-    await clickSel(pip, '.pip-cmds button[data-cmd="together"]');
+    await tab.evaluate('__mk.s.shout = 400');
+    await sleep(700);
+    await clickSel(pip, '.pip-shout');
     await sleep(300);
-    ok('小窓の号令がタブの状態に出る', (await tab.evaluate('__mk.s.cmd')) === 'together' || (await tab.evaluate('__mk.s.party?.cmd')) === 'together');
+    ok('小窓の一声がタブの状態に出る', (await tab.evaluate('__mk.s.stats.shouts')) === 1);
+    // 床のマスに落とし物を置いて、小窓の絵の上を押す
+    const c = await tab.evaluate(`(() => { const s = __mk.s; const c = __mkS.cellAt(s, 6, 9); s.drops.push({ id: 999, c, t: s.tick, kind: 'bag', amount: 77 }); __mk.pipDirty = true; return c; })()`);
+    await sleep(500);
+    const pt = await tab.evaluate(`(() => { const i = __mk.pip.info, s = __mk.s, d = __mk.pip.win.devicePixelRatio || 1; const r = __mk.pip.map.getBoundingClientRect(); return { x: r.left + (i.ox + (6 + (${c} % s.w) * 16 + 8) * i.scale) / d, y: r.top + (i.oy + (34 + Math.floor(${c} / s.w) * 16 + 6) * i.scale) / d }; })()`);
+    const picks = await tab.evaluate('__mk.s.stats.picks');
+    await click(pip, pt.x, pt.y);
+    await sleep(300);
+    ok('小窓で落とし物を拾える', (await tab.evaluate('__mk.s.stats.picks')) === picks + 1, `(${Math.round(pt.x)}, ${Math.round(pt.y)})`);
   }
   // タブを裏にする（別のタブを前に）
-  const before = await tab.evaluate('({ parties: __mk.s.stats.parties, tick: __mk.s.tick, clock: __mk.s.clockMs, real: Date.now() })');
+  const before = await tab.evaluate('({ parties: __mk.s.partyNo, tick: __mk.s.tick, clock: __mk.s.clockMs, real: Date.now() })');
   const other = await conn.send('Target.createTarget', { url: 'about:blank' });
   await conn.send('Target.activateTarget', { targetId: other.targetId });
   await sleep(1000);
   ok('タブが裏になる', (await tab.evaluate('document.visibilityState')) === 'hidden');
   await sleep(hideSec * 1000);
-  const after = await tab.evaluate('({ parties: __mk.s.stats.parties, tick: __mk.s.tick, clock: __mk.s.clockMs, real: Date.now(), lag: Date.now() - __mk.s.clockMs })');
+  const after = await tab.evaluate('({ parties: __mk.s.partyNo, tick: __mk.s.tick, clock: __mk.s.clockMs, real: Date.now(), lag: Date.now() - __mk.s.clockMs })');
   const ticks = after.tick - before.tick;
   const expect = Math.floor((after.real - before.real) / 100);
   ok(`裏の ${hideSec}秒も1刻みずつ進む`, ticks >= expect * 0.97, `${ticks} 刻み（時刻の差 ${expect}）・遅れ ${after.lag}ミリ秒`);

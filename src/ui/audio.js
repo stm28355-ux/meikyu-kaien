@@ -69,6 +69,47 @@ export function play(kind, info = {}) {
     case 'click':
       tone(660, 0, 0.04, { type: 'square', vol: 0.05 });
       break;
+    case 'dig':
+      tone(180, 0, 0.05, { type: 'square', vol: 0.06, slide: 0.7 });
+      break;
+    case 'fill':
+      tone(140, 0, 0.06, { type: 'triangle', vol: 0.12, slide: 0.6 });
+      break;
+    case 'place':
+      tone(520, 0, 0.05, { vol: 0.15 });
+      tone(780, 0.05, 0.07, { vol: 0.12 });
+      break;
+    case 'level':
+      [523, 659, 880].forEach((f, i) => tone(f, i * 0.06, 0.12, { vol: 0.16 }));
+      break;
+    case 'drop':
+      tone(1320, 0, 0.06, { type: 'sine', vol: 0.08 });
+      break;
+    case 'pick':
+      tone(988, 0, 0.07, { type: 'square', vol: 0.06 });
+      tone(1319, 0.07, 0.12, { type: 'square', vol: 0.06 });
+      break;
+    case 'shout':
+      tone(110, 0, 0.45, { type: 'sawtooth', vol: 0.16, slide: 2.2 });
+      tone(220, 0.05, 0.35, { type: 'square', vol: 0.08, slide: 1.6 });
+      break;
+    case 'rank':
+      [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, i * 0.08, 0.22, { type: 'sine', vol: 0.22 }));
+      break;
+    case 'flip':
+      tone(700, 0, 0.05, { type: 'square', vol: 0.05 });
+      break;
+    case 'silver':
+      tone(880, 0, 0.1, { type: 'sine', vol: 0.18 });
+      tone(1175, 0.08, 0.18, { type: 'sine', vol: 0.16 });
+      break;
+    case 'gold':
+      [784, 988, 1175, 1568].forEach((f, i) => tone(f, i * 0.07, 0.3, { type: 'sine', vol: 0.22 }));
+      tone(1568, 0.3, 0.5, { type: 'triangle', vol: 0.12 });
+      break;
+    case 'new':
+      [1047, 1319, 1568].forEach((f, i) => tone(f, i * 0.09, 0.2, { type: 'square', vol: 0.06 }));
+      break;
     default:
   }
 }

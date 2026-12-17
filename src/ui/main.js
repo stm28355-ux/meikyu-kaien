@@ -1,19 +1,17 @@
 // タブ（組む画面）。ゲームの状態は1つで、タブと小窓が同じ物を見る（同じページの中なので共有はそのまま）
 import { VERSION } from '../version.js';
+import * as S from '../core/sim.js';
 import {
-  newGame, advance, catchUpClosed, nextLineup, migrate, partiesToBoss, adLeftMs, canDig, dig, nextDigCost, buy, place, unplace,
-  swapRooms, canMerge, merge, setCommand, startAd, traceHero, throneCell, entryCell,
-} from '../core/sim.js';
-import {
-  TICK_MS, PIECES, PIECE_IDS, UNLOCK_ORDER, HEROES, ROUTES, COMMANDS, COMMAND_IDS, STATUS, AD_LENGTHS, MAX_RANK,
+  TICK_MS, MONSTERS, MONSTER_IDS, HEROES, ROUTES, STANCES, STANCE_IDS, STATUS, FAMILY, REACH, RARITY,
+  AD_LENGTHS, MAX_RANK, SHOUT_FULL, FAME_STEPS, RANK_MAX, gachaPrice, DEX_SIZE, LV_MAX, lvPct, STAR_PCT,
 } from '../core/data.js';
 import { now, TEST, skip, setSpeed, getSpeed, resetTestClock } from './clock.js';
 import {
   load, save, wipe, exportText, importText, loadSettings, saveSettings, acquire, takeOver, whenAskedToYield,
 } from './store.js';
-import { render, moving, cellFromPoint } from './scene.js';
-import { pieceSprite, heroSprite, lordSprite, setArtStyle, artStyle, ART_STYLES } from './sprites.js';
-import { pipSupported, openPip, updatePipHud, CMD_ICON } from './pip.js';
+import { render, moving, cellFromPoint, dropAt, reachCells } from './scene.js';
+import { monSprite, monShadow, heroSprite, lordSprite, dropSprite, spriteUrl, hasSprite } from './sprites.js';
+import { pipSupported, openPip, updatePipHud } from './pip.js';
 import { wake, play, setAudio } from './audio.js';
 import { GLOSSARY } from './text.js';
 
@@ -31,12 +29,15 @@ const app = {
   pip: null,
   pipWasOpen: false,
   adEndGlow: false,
-  sel: -1,
-  selInv: -1,
+  sel: -1,         // 選んだマス
+  selInv: null,    // 選んだ手持ち 'k:r'
+  hover: -1,
+  hoverDrop: -1,
+  paint: null,     // マップをなぞる：{ mode: 'dig'|'fill'|'move', from, moved }
+  routeIdx: -1,
   settings: loadSettings(),
   lastSave: 0,
   lastSide: '',
-  drag: null,
 
   fmt(n) { return Math.floor(n).toLocaleString('ja-JP'); },
   frac() { return Math.max(0, Math.min(0.999, (now() - this.s.clockMs) / TICK_MS)); },
@@ -47,20 +48,15 @@ const app = {
     const n = Math.floor((t - this.s.clockMs) / TICK_MS);
     if (n <= 0) return;
     if (n > BIG_GAP_TICKS) {
-      const before = { ...this.s.stats };
-      advance(this.s, t);
-      const sum = {
-        awayMs: n * TICK_MS, countedMs: n * TICK_MS, open: true,
-        parties: this.s.stats.parties - before.parties,
-        dizzy: this.s.stats.dizzy - before.dizzy,
-        magic: this.s.stats.magicTotal - before.magicTotal,
-        bosses: this.s.stats.bosses - before.bosses,
-      };
+      const before = { ...this.s.stats, rank: this.s.rank };
+      S.advance(this.s, t);
+      const sum = S.summary(this.s, before, n * TICK_MS, n * TICK_MS);
+      sum.open = true;
       this.fx.length = 0; this.fxSeen = 0;
       if (this.s.ad.done && this.s.ad.end && t - this.s.ad.end < n * TICK_MS) this.adEndGlow = true;
       showAway(sum);
     } else {
-      advance(this.s, t, { fx: this.fx });
+      S.advance(this.s, t, { fx: this.fx });
       this.handleFx();
     }
     this.dirty = true;
@@ -73,19 +69,25 @@ const app = {
       const e = fx[i];
       if (e.kind === 'hit') play('hit', e);
       else if (e.kind === 'dizzy') play(e.boss ? 'bossWin' : 'dizzy');
-      else if (e.kind === 'party') play(nextLineup(this.s, e.no).some((m) => m.boss) ? 'boss' : 'party');
-      else if (e.kind === 'adEnd') { this.adEndGlow = true; play('adEnd'); toast('宣伝の区切りが終わりました。組み直して、もう一度宣伝しましょう'); }
+      else if (e.kind === 'party') { if (e.boss) play('boss'); }
+      else if (e.kind === 'adEnd') { this.adEndGlow = true; play('adEnd'); toast('宣伝の区切りが終わりました。召喚の札を1枚もらいました'); }
       else if (e.kind === 'reward') {
-        toast(e.piece ? `大物を追い返した！ <b>${PIECES[e.piece].name}</b>が仲間になりました` : '大物を追い返した！ ★2 の魔物が届きました', e.piece);
+        play('bossWin');
+        toast(e.k ? `大物を追い返した！ <b>${MONSTERS[e.k].name}</b>が仲間になりました` : '大物を追い返した！ 召喚の札を3枚もらいました', e.k);
         refreshSide(true);
-      }
+      } else if (e.kind === 'rank') {
+        play('rank');
+        toast(`評判が <b>${e.rank}</b> に上がりました！ 勇者が増え、召喚に新しい魔物が出ます${e.grew ? '。迷宮が広がりました' : ''}（札+1）`);
+        refreshSide(true);
+      } else if (e.kind === 'drop') play('drop');
+      else if (e.kind === 'shout') play('shout');
     }
-    // 古いお知らせは捨てる（当たりは長めに残す）
-    const keepFrom = this.s.tick - 40;
-    for (let i = fx.length - 1; i >= 0; i--) {
-      const e = fx[i];
-      if (e.t < keepFrom && !(e.kind === 'reward' && e.t >= this.s.tick - 80)) fx.splice(i, 1);
-    }
+    // 古いお知らせは捨てる（大きな知らせは長めに残す）
+    const keepFrom = this.s.tick - 34;
+    let w = 0;
+    for (const e of fx) if (e.t >= keepFrom) fx[w++] = e;
+    fx.length = w;
+    if (fx.length > 500) fx.splice(0, fx.length - 500);
     this.fxSeen = fx.length;
   },
 
@@ -102,10 +104,16 @@ const app = {
     this.dirty = true; this.pipDirty = true;
     this.store();
     refreshSide(true);
+    refreshHud(true);
+    if (this.pip) updatePipHud(this, this.pip, true);
     return ok;
   },
 
-  command(id) { this.act((s) => setCommand(s, id)); },
+  shout() { if (this.act((s) => S.shout(s, this.fx))) this.handleFx(); },
+  pick(id) {
+    const d = this.act((s) => S.pick(s, id, this.fx));
+    if (d) { play('pick'); this.handleFx(); }
+  },
   seenAdEnd() { this.adEndGlow = false; refreshHud(true); },
 
   pipClosed() {
@@ -121,7 +129,6 @@ const app = {
 async function boot() {
   $('ver').textContent = `v${VERSION}${TEST ? '（試し）' : ''}`;
   setAudio(app.settings);
-  setArtStyle(app.settings.art || 'A');
   document.addEventListener('pointerdown', () => wake(), true);
   document.addEventListener('keydown', () => wake(), true);
   whenAskedToYield(() => {
@@ -129,11 +136,11 @@ async function boot() {
     app.store();
     app.active = false;
     app.pip?.win.close();
-    showDialog(`<h2>別のタブに移りました</h2><p>このタブは止めました。続きは、あとから開いたタブで遊べます。</p>`, []);
+    showDialog('<h2>別のタブに移りました</h2><p>このタブは止めました。続きは、あとから開いたタブで遊べます。</p>', []);
   });
   const ok = await acquire(lost);
   if (!ok) {
-    showDialog(`<h2>別のタブで遊んでいます</h2><p>同じダンジョンを2つのタブで動かすと、記録が食い違います。</p>`, [
+    showDialog('<h2>別のタブで遊んでいます</h2><p>同じダンジョンを2つのタブで動かすと、記録が食い違います。</p>', [
       { label: 'こちらで遊ぶ', primary: true, fn: async () => { closeDialog(); if (await takeOver(lost)) start(); } },
     ], { closable: false });
     return;
@@ -145,20 +152,21 @@ function lost() {
   if (!app.active) return;
   app.active = false;
   app.pip?.win.close();
-  showDialog(`<h2>別のタブに移りました</h2><p>このタブは止めました。続きは、あとから開いたタブで遊べます。</p>`, []);
+  showDialog('<h2>別のタブに移りました</h2><p>このタブは止めました。続きは、あとから開いたタブで遊べます。</p>', []);
 }
 
 function start() {
   const t = now();
   const saved = load();
-  app.s = saved ? migrate(saved) : newGame(t);
+  app.s = saved ? S.migrate(saved) : S.newGame(t, (t ^ (Math.random() * 2 ** 31)) >>> 0);
   app.fx = []; app.fxSeen = 0;
   if (saved) {
-    const sum = catchUpClosed(app.s, t);
+    const sum = S.catchUpClosed(app.s, t);
     if (sum && sum.awayMs > 60000) {
       if (app.s.ad.done && app.s.ad.end && app.s.ad.end > t - sum.awayMs) app.adEndGlow = true;
+      sum.bag = S.openBag(app.s);
       showAway(sum);
-    }
+    } else collectBag();
   } else {
     showWelcome();
   }
@@ -169,6 +177,14 @@ function start() {
   requestAnimationFrame(tabLoop);
 }
 
+// 袋の落とし物：タブに戻ったら入る
+function collectBag() {
+  const b = S.openBag(app.s);
+  if (!b) return;
+  toast(`落とし物を${b.n}個拾いました${b.magic ? `：<span class="ico-magic"></span><b>+${app.fmt(b.magic)}</b>` : ''}${b.tickets ? `　召喚の札 <b>+${b.tickets}</b>` : ''}`);
+  refreshHud(true);
+}
+
 // ワーカーの時計は、裏のタブでも間引かれにくい（12/16 の調査：小窓がない裏のタブでも 10回/秒）
 function heartbeat() {
   let lastHud = 0;
@@ -177,9 +193,8 @@ function heartbeat() {
     const t = performance.now();
     if (t - lastHud > 250) {
       lastHud = t;
-      if (!document.hidden) refreshHud();
+      if (!document.hidden) { refreshHud(); refreshSide(); }
       if (app.pip) updatePipHud(app, app.pip);
-      if (!document.hidden) refreshSide();
     }
   };
   try {
@@ -189,7 +204,10 @@ function heartbeat() {
   } catch {
     setInterval(beat, 100);
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) app.store(); else { app.update(); refreshHud(true); refreshSide(true); } });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) app.store();
+    else { app.update(); if (app.active) app.act(() => true); collectBag(); }
+  });
   window.addEventListener('pagehide', () => app.store());
 }
 
@@ -199,71 +217,142 @@ let lastFrame = 0;
 let mapInfo = null;
 function tabLoop(t) {
   requestAnimationFrame(tabLoop);
-  if (document.hidden || !app.active) return; // 裏の間はタブの絵を描かない（ブラウザは止めてくれない）
+  if (document.hidden || !app.active) return; // 裏の間はタブの絵を描かない
   if (t - lastFrame < FRAME_MS - 2) return;
   app.update();
-  const blink = app.sel >= 0 || app.selInv >= 0;
-  if (!moving(app.s, app.fx) && !app.dirty && !blink && !app.drag) return;
+  const blink = app.sel >= 0 || app.selInv || app.hover >= 0;
+  if (!moving(app.s, app.fx) && !app.dirty && !blink) return;
   lastFrame = t;
   app.dirty = false;
-  const route = previewRoute();
-  mapInfo = render($('map'), app.s, { frac: app.frac(), fx: app.fx, sel: app.sel, changed: true, route });
+  mapInfo = render($('map'), app.s, { frac: app.frac(), fx: app.fx, sel: app.sel, ...overlay(), hoverDrop: app.hoverDrop });
 }
 
-// 選んだ勇者の予告の道（次の一団の欄で押した勇者）
-let routeType = null;
-function previewRoute() {
-  if (!routeType) return null;
-  return [entryCell(app.s.w, app.s.h), ...traceHero(app.s, routeType, { hp: 9999 }).cells.slice(1)];
+function invIndex(key) {
+  if (!key) return -1;
+  const [k, r] = key.split(':');
+  return app.s.inv.findIndex((it) => it.k === k && it.r === Number(r));
+}
+
+// 置く前の影・届く所・道
+function overlay() {
+  const s = app.s;
+  const o = {};
+  const route = routeCells();
+  if (route) o.route = route;
+  if (app.selInv && app.hover >= 0) {
+    const k = app.selInv.split(':')[0];
+    o.ghost = { k, c: app.hover, ok: S.canPut(s, k, app.hover) };
+    o.reach = reachCells(s, k, app.hover);
+  } else if (app.paint?.mode === 'move' && app.paint.moved && app.hover >= 0) {
+    const k = s.mons[app.paint.from]?.k;
+    if (k) { o.ghost = { k, c: app.hover, ok: S.canPut(s, k, app.hover) }; o.reach = reachCells(s, k, app.hover); }
+  } else if (app.sel >= 0 && s.mons[app.sel]) o.reach = reachCells(s, s.mons[app.sel].k, app.sel);
+  else if (app.hover >= 0 && s.mons[app.hover]) o.reach = reachCells(s, s.mons[app.hover].k, app.hover);
+  return o;
+}
+
+// ---- 見込み（次の一団の勇者が、いまの組み方を通ると） ----
+
+let fcKey = '';
+let fcRows = [];
+function forecast() {
+  const s = app.s;
+  const next = S.nextLineup(s);
+  const key = [s.ver, s.rank, s.stance, s.bossCount, s.partyNo % 80].join('|');
+  if (key === fcKey) return fcRows;
+  fcKey = key;
+  const rows = [];
+  let prevRule = null;
+  for (const m of next) {
+    let rule = HEROES[m.type].route;
+    if (rule === 'follow') rule = prevRule || 'straight';
+    prevRule = rule;
+    const id = `${m.type}:${m.boss}:${rule}`;
+    const row = rows.find((r) => r.id === id);
+    if (row) { row.n++; continue; }
+    const tr = S.traceHero(s, m.type, { rule, boss: m.boss });
+    rows.push({ id, type: m.type, boss: m.boss, rule, hp: m.hp, n: 1, total: tr.total, cells: tr.cells });
+  }
+  fcRows = rows;
+  return rows;
+}
+
+function routeCells() {
+  if (app.routeIdx < 0) return null;
+  const r = forecast()[app.routeIdx];
+  return r ? [S.entryCell(app.s), ...r.cells] : null;
 }
 
 // ---- タブの操作 ----
 
+function cellOf(e) {
+  if (!mapInfo) return -1;
+  const r = $('map').getBoundingClientRect();
+  const dpr = devicePixelRatio || 1;
+  return cellFromPoint(mapInfo, app.s, (e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr);
+}
+function dropOf(e) {
+  if (!mapInfo) return null;
+  const r = $('map').getBoundingClientRect();
+  const dpr = devicePixelRatio || 1;
+  return dropAt(mapInfo, app.s, (e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr);
+}
+
 function initTab() {
   const map = $('map');
   map.addEventListener('pointerdown', (e) => {
-    if (!mapInfo) return;
-    const r = map.getBoundingClientRect();
-    const dpr = devicePixelRatio || 1;
-    const c = cellFromPoint(mapInfo, app.s, (e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr);
-    app.drag = { c, x: e.clientX, y: e.clientY, moved: false };
+    const s = app.s;
+    const d = dropOf(e);
+    if (d && e.button === 0) { app.pick(d.id); return; }
+    const c = cellOf(e);
+    if (c < 0) { app.sel = -1; app.selInv = null; refreshSide(true); return; }
     map.setPointerCapture(e.pointerId);
+    if (e.button === 2) { app.paint = { mode: 'fill', from: c, moved: false, last: -1 }; paintAt(c, true); return; }
+    if (app.selInv) { placeAt(c); return; }
+    if (s.mons[c]) { app.paint = { mode: 'move', from: c, moved: false, x: e.clientX, y: e.clientY }; return; }
+    app.paint = { mode: 'dig', from: c, moved: false, last: -1 };
+    paintAt(c, true);
   });
   map.addEventListener('pointermove', (e) => {
-    if (app.drag && Math.hypot(e.clientX - app.drag.x, e.clientY - app.drag.y) > 6) app.drag.moved = true;
+    const c = cellOf(e);
+    const d = dropOf(e);
+    const hd = d ? d.id : -1;
+    if (c !== app.hover || hd !== app.hoverDrop) { app.hover = c; app.hoverDrop = hd; app.dirty = true; mapHint(); }
+    map.style.cursor = d ? 'pointer' : app.selInv ? 'copy' : '';
+    const p = app.paint;
+    if (!p) return;
+    if (p.mode === 'move') { if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) p.moved = true; return; }
+    if (c >= 0 && c !== p.last) { p.moved = p.moved || c !== p.from; paintAt(c, false); }
   });
   map.addEventListener('pointerup', (e) => {
-    const d = app.drag; app.drag = null;
-    if (!d || !mapInfo) return;
-    const r = map.getBoundingClientRect();
-    const dpr = devicePixelRatio || 1;
-    const c = cellFromPoint(mapInfo, app.s, (e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr);
-    if (d.moved && d.c >= 0 && c >= 0 && d.c !== c && app.s.grid[d.c]?.p && app.s.grid[c]) {
-      app.act((s) => swapRooms(s, d.c, c)); app.sel = c; play('click'); refreshSide(true); return;
+    const p = app.paint; app.paint = null;
+    if (!p) return;
+    const c = cellOf(e);
+    if (p.mode === 'move') {
+      if (p.moved && c >= 0 && c !== p.from) {
+        if (app.act((s) => S.moveMon(s, p.from, c))) { app.sel = c; play('click'); }
+      } else selectTile(p.from);
+      app.dirty = true;
+      return;
     }
-    clickCell(c);
+    if (p.mode === 'dig' && !p.moved && !p.dug) selectTile(p.from);
   });
-  map.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    if (!mapInfo) return;
-    const r = map.getBoundingClientRect();
-    const dpr = devicePixelRatio || 1;
-    const c = cellFromPoint(mapInfo, app.s, (e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr);
-    if (c >= 0 && app.s.grid[c]?.p) { app.act((s) => unplace(s, c)); app.sel = c; }
-  });
+  map.addEventListener('pointerleave', () => { app.hover = -1; app.hoverDrop = -1; app.dirty = true; mapHint(); });
+  map.addEventListener('contextmenu', (e) => e.preventDefault());
   window.addEventListener('resize', () => { app.dirty = true; });
 
   $('ad-len').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     app.act((s) => { s.adLen = Number(b.dataset.min); return true; });
-    refreshHud(true);
   });
   $('ad-start').addEventListener('click', () => {
-    app.act((s) => { s.stats.ads = (s.stats.ads || 0) + 1; return startAd(s, now(), s.adLen); });
+    app.act((s) => S.startAd(s, now(), s.adLen));
     app.adEndGlow = false; play('click'); refreshHud(true);
   });
   $('ring').addEventListener('click', () => app.seenAdEnd());
   $('pip-open').addEventListener('click', togglePip);
+  $('btn-gacha').addEventListener('click', () => showGacha());
+  $('btn-dex').addEventListener('click', () => showDex());
   $('btn-settings').addEventListener('click', showSettings);
   $('btn-glossary').addEventListener('click', () => {
     showDialog(`<h2>用語集</h2><dl class="gloss">${GLOSSARY.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`);
@@ -271,19 +360,90 @@ function initTab() {
   });
   initHandDrag();
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { app.sel = -1; app.selInv = -1; routeType = null; app.dirty = true; refreshSide(true); }
+    if (e.key === 'Escape') { app.sel = -1; app.selInv = null; app.routeIdx = -1; app.dirty = true; refreshSide(true); mapHint(); }
   });
   if (TEST) initTest();
   refreshHud(true);
   refreshSide(true);
+  mapHint();
 }
 
-// 手持ちを部屋へドラッグして置く
+// なぞった所を掘る／埋める
+function paintAt(c, first) {
+  const s = app.s, p = app.paint;
+  p.last = c;
+  if (p.mode === 'dig') {
+    if (!s.floor[c] && S.canDig(s, c)) {
+      if (app.act((st) => S.dig(st, c))) { p.dug = true; play('dig'); }
+      else if (first) { toast('魔力が足りません'); }
+    }
+  } else if (p.mode === 'fill') {
+    if (first && s.mons[c]) { app.act((st) => S.unplace(st, c)); play('click'); p.mode = 'none'; return; }
+    if (s.floor[c] && !s.mons[c]) {
+      const why = S.fillBlock(s, c);
+      if (!why) { app.act((st) => S.fill(st, c)); play('fill'); }
+      else if (first) toast(FILL_WHY[why]);
+    }
+  }
+}
+const FILL_WHY = {
+  gate: '入口と魔王の部屋の前は埋められません',
+  hero: '勇者が立っている所は、いまは埋められません',
+  split: '床がひと続きでなくなるので、ここは埋められません（道の先から埋めます）',
+  floor: '',
+};
+
+function placeAt(c) {
+  const i = invIndex(app.selInv);
+  if (i < 0) { app.selInv = null; refreshSide(true); return; }
+  const k = app.s.inv[i].k;
+  if (!S.canPut(app.s, k, c)) {
+    toast(MONSTERS[k].reach === 'step' ? `${MONSTERS[k].name}は踏ませる魔物なので、床に置きます` : '入口と魔王の部屋の前には置けません');
+    return;
+  }
+  if (!app.s.mons[c] && S.placedCount(app.s) >= S.capOf(app.s)) {
+    toast(`置ける魔物は ${S.capOf(app.s)} まで（評判で増えます）。置いた魔物の上に置くと入れ替わります`);
+    return;
+  }
+  app.act((s) => S.place(s, i, c));
+  play('place');
+  app.sel = c;
+  if (invIndex(app.selInv) < 0) app.selInv = null;
+  refreshSide(true);
+}
+
+function selectTile(c) {
+  app.sel = app.sel === c ? -1 : c;
+  app.dirty = true;
+  refreshSide(true);
+}
+
+// マップの下の「押すと何が起きるか」
+function mapHint() {
+  const s = app.s, c = app.hover, el = $('map-hint');
+  if (!s) return;
+  const ico = '<span class="ico-magic"></span>';
+  let t = '';
+  if (app.selInv) {
+    const k = app.selInv.split(':')[0];
+    t = c >= 0 ? (S.canPut(s, k, c) ? `押す：${MONSTERS[k].name}を置く` : '<em>ここには置けません</em>') : `${MONSTERS[k].name}を置くマスを押す（Esc でやめる）`;
+  } else if (app.hoverDrop >= 0) t = '押す：落とし物を拾う';
+  else if (c < 0) t = '岩をなぞると床を敷く／魔物はドラッグで動かす／右クリックで埋める・手持ちへ戻す';
+  else if (s.mons[c]) t = `押す：${MONSTERS[s.mons[c].k].name}を見る　ドラッグ：動かす　右クリック：手持ちへ戻す`;
+  else if (s.floor[c]) {
+    const why = S.fillBlock(s, c);
+    t = why ? `床　<em>${why === 'gate' ? '入口・魔王の部屋の前' : why === 'hero' ? '勇者がいる' : 'ここを埋めると道が切れる'}</em>` : `右クリック：埋める（${ico}${S.fillRefund(s)} 戻る）`;
+  } else if (S.canDig(s, c)) t = `押す・なぞる：床を敷く（${ico}${S.nextDigCost(s)}）`;
+  else t = '岩　床のとなりだけ敷けます';
+  el.innerHTML = t;
+}
+
+// 手持ちをマスへドラッグして置く
 function initHandDrag() {
   let d = null;
   $('hand-list').addEventListener('pointerdown', (e) => {
     const chip = e.target.closest('.chip'); if (!chip) return;
-    d = { i: Number(chip.dataset.i), x: e.clientX, y: e.clientY, ghost: null, src: chip.querySelector('img')?.src };
+    d = { key: chip.dataset.key, x: e.clientX, y: e.clientY, ghost: null, src: chip.querySelector('img')?.src };
   });
   document.addEventListener('pointermove', (e) => {
     if (!d) return;
@@ -291,6 +451,7 @@ function initHandDrag() {
       d.ghost = document.createElement('img');
       d.ghost.src = d.src; d.ghost.className = 'drag-ghost';
       document.body.append(d.ghost);
+      app.selInv = d.key; app.dirty = true;
     }
     if (d.ghost) { d.ghost.style.left = `${e.clientX}px`; d.ghost.style.top = `${e.clientY}px`; }
   });
@@ -299,27 +460,16 @@ function initHandDrag() {
     const was = d; d = null;
     if (!was.ghost) return;
     was.ghost.remove();
+    suppressClick = true;
     const map = $('map');
     const r = map.getBoundingClientRect();
-    if (!mapInfo || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
-    const dpr = devicePixelRatio || 1;
-    const c = cellFromPoint(mapInfo, app.s, (e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr);
-    if (c >= 0 && app.s.grid[c]) { app.selInv = -1; app.act((s) => place(s, was.i, c)); app.sel = c; play('click'); suppressClick = true; }
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) { app.selInv = null; refreshSide(true); return; }
+    const c = cellOf(e);
+    if (c >= 0) placeAt(c);
+    app.selInv = null; refreshSide(true);
   });
 }
 let suppressClick = false;
-
-function clickCell(c) {
-  const s = app.s;
-  if (c < 0) { app.sel = -1; app.dirty = true; refreshSide(true); return; }
-  if (app.selInv >= 0 && s.grid[c]) {
-    const i = app.selInv; app.selInv = -1;
-    app.act((st) => place(st, i, c)); app.sel = c; play('click'); return;
-  }
-  app.sel = app.sel === c ? -1 : c;
-  app.dirty = true;
-  refreshSide(true);
-}
 
 async function togglePip() {
   if (!pipSupported) return;
@@ -341,11 +491,16 @@ let lastHudKey = '';
 function refreshHud(force = false) {
   const s = app.s;
   if (!s) return;
-  const left = adLeftMs(s);
-  const key = [Math.floor(s.magic), Math.ceil(left / 1000), s.adLen, app.adEndGlow, !!app.pip, app.pipWasOpen].join('|');
+  const left = S.adLeftMs(s);
+  const key = [Math.floor(s.magic), s.tickets, s.fame, Math.ceil(left / 1000), s.adLen, app.adEndGlow, !!app.pip, app.pipWasOpen].join('|');
   if (!force && key === lastHudKey) return;
   lastHudKey = key;
   $('magic').textContent = app.fmt(s.magic);
+  $('tickets').textContent = s.tickets;
+  const lo = FAME_STEPS[s.rank - 1], hi = FAME_STEPS[s.rank];
+  $('rank').textContent = `評判 ${s.rank}`;
+  $('fame-bar').style.width = hi ? `${Math.min(100, ((s.fame - lo) / (hi - lo)) * 100)}%` : '100%';
+  $('fame').title = hi ? `評判：目を回して帰った勇者で上がる（次まで ${hi - s.fame}）` : '評判：いちばん上';
   const total = s.ad.len * 60000 || 1;
   const frac = s.ad.done ? 0 : left / total;
   const ring = $('ring');
@@ -363,12 +518,14 @@ function refreshHud(force = false) {
   }
   for (const b of $('ad-len').querySelectorAll('button')) b.classList.toggle('on', Number(b.dataset.min) === s.adLen);
   $('ad-start').textContent = s.ad.done ? `宣伝する（${s.adLen}分）` : `やり直す（${s.adLen}分）`;
+  $('ad-start').classList.toggle('attn', s.ad.done && !s.stats.ads);
+  $('btn-gacha').classList.toggle('attn', s.tickets > 0 || s.magic >= gachaPrice(s.rank, true));
+  $('gacha-badge').textContent = s.tickets > 0 ? s.tickets : '';
   const pb = $('pip-open');
   pb.disabled = !pipSupported;
   pb.title = pipSupported ? '右下に浮く小窓で、ダンジョンを眺める' : 'このブラウザでは小窓が使えません（Chrome か Edge で開いてください）。このタブの画面で遊べます';
   pb.querySelector('span').textContent = app.pip ? '小窓を閉じる' : app.pipWasOpen ? '小窓をもう一度開く' : '小窓で見る';
   pb.classList.toggle('attn', !app.pip && (app.pipWasOpen || (!app.settings.pipOnce && !s.ad.done && pipSupported)));
-  $('ad-start').classList.toggle('attn', s.ad.done && !s.stats.ads);
   const note = $('stage-note');
   note.textContent = !pipSupported ? 'このブラウザでは小窓が使えません。Chrome か Edge なら、右下の小窓で眺められます。'
     : app.pip ? 'このタブは裏に置いたままにしてください（閉じると小窓も閉じます）。'
@@ -378,145 +535,242 @@ function refreshHud(force = false) {
 // ---- 横の欄 ----
 
 const stars = (r) => '★'.repeat(r);
-function spriteImg(cv, cls = '') {
-  return `<img class="spr ${cls}" src="${cv.toDataURL()}" alt="">`;
+function monImg(k, cls = '') {
+  return `<img class="spr ${cls}" src="${spriteUrl(`m:${k}`, monSprite(k))}" alt="">`;
 }
-const sprCache = new Map();
-function pieceImg(k, r = 1, cls = '') {
-  const key = `${k}:${r}`;
-  if (!sprCache.has(key)) sprCache.set(key, pieceSprite(k, r).toDataURL());
-  return `<img class="spr ${cls}" src="${sprCache.get(key)}" alt="">`;
+function shadowImg(k, cls = '') {
+  return `<img class="spr ${cls}" src="${spriteUrl(`s:${k}`, monShadow(k))}" alt="">`;
 }
-function heroImg(type, boss) {
-  const key = `h:${type}:${boss}`;
-  if (!sprCache.has(key)) sprCache.set(key, heroSprite(type, boss).toDataURL());
-  return `<img class="spr hero ${boss ? 'boss' : ''}" src="${sprCache.get(key)}" alt="">`;
+function heroImg(type, boss = false) {
+  return `<img class="spr hero ${boss ? 'boss' : ''}" src="${spriteUrl(`h:${type}:${boss}`, heroSprite(type, boss))}" alt="">`;
 }
 const statusTag = (st) => `<span class="st" style="--c:${STATUS[st].color}">${STATUS[st].name}</span>`;
+const famTag = (f) => `<span class="fam" style="--c:${FAMILY[f].color}">${FAMILY[f].name}</span>`;
+const rarFrame = (k) => `rar${MONSTERS[k].rar}`;
+
+function reachMini(reach) {
+  const cells = REACH[reach].cells;
+  let html = '<span class="reach-mini">';
+  for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) {
+    const on = cells.some(([a, b]) => a === x && b === y);
+    html += `<i class="${on ? (x === 0 && y === 0 ? 'me' : 'on') : ''}"></i>`;
+  }
+  return html + '</span>';
+}
+
+// 横の欄は、欄ごとに変わった時だけ作り直す（魔力のように細かく変わる物は、作り直さずに書き換える）
+const sideKeys = {};
+function part(name, key, force, fn) {
+  if (!force && sideKeys[name] === key) return;
+  sideKeys[name] = key;
+  fn();
+}
 
 function refreshSide(force = false) {
   const s = app.s;
   if (!s) return;
-  const key = JSON.stringify([s.partyNo, s.cmd, Math.floor(s.magic / 1), s.inv, s.grid, app.sel, app.selInv, s.log[0]?.no, routeType, s.party?.no]);
-  if (!force && key === app.lastSide) return;
-  app.lastSide = key;
-  // 次の一団
-  const next = nextLineup(s);
-  $('next-list').innerHTML = next.map((m) => {
-    const H = HEROES[m.type];
-    const weak = H.weak.map((k) => pieceImg(k, 1, 'tiny')).join('');
-    return `<button class="hero-row ${routeType === m.type ? 'on' : ''}" data-type="${m.type}" title="押すと、この勇者の通る道を格子に出す">
-      ${heroImg(m.type, m.boss)}
-      <span class="hero-name">${m.boss ? '<b class="boss-tag">大物</b>' : ''}${H.name}</span>
-      <span class="hp"><i style="width:${Math.min(100, m.hp * 3)}%"></i><em>元気 ${m.hp}</em></span>
-      <span class="weak" title="苦手（驚き2倍）">${weak}</span>
-    </button>`;
-  }).join('');
-  for (const b of $('next-list').querySelectorAll('.hero-row')) {
-    b.addEventListener('click', () => { routeType = routeType === b.dataset.type ? null : b.dataset.type; app.dirty = true; refreshSide(true); });
+
+  // 次の一団と見込み
+  const rows = forecast();
+  part('next', [fcKey, app.routeIdx, S.partiesToBoss(s.partyNo)].join('|'), force, () => {
+    $('next-list').innerHTML = rows.map((r, i) => {
+      const H = HEROES[r.type];
+      const ok = r.total >= r.hp;
+      const pct = Math.min(100, Math.round((r.total / r.hp) * 100));
+      return `<button class="hero-row ${app.routeIdx === i ? 'on' : ''}" data-i="${i}" title="押すと、この勇者の通る道を出す。${H.name}：${ROUTES[r.rule]}">
+        ${heroImg(r.type, r.boss)}
+        <span class="hero-name">${r.boss ? '<b class="boss-tag">大物</b>' : ''}${H.name}${r.n > 1 ? `<small>×${r.n}</small>` : ''}</span>
+        <span class="fc ${ok ? 'ok' : ''}"><span class="fc-bar"><i style="width:${pct}%"></i></span><em>${app.fmt(Math.min(r.total, 99999))} / 元気 ${app.fmt(r.hp)}</em></span>
+        <span class="fc-end" title="${ok ? '目を回して帰る見込み' : '魔王の部屋まで来る見込み'}">${ok ? '<i class="ico-dizzy"></i>' : '<i class="ico-throne"></i>'}</span>
+      </button>`;
+    }).join('');
+    for (const b of $('next-list').querySelectorAll('.hero-row')) {
+      b.addEventListener('click', () => { const i = Number(b.dataset.i); app.routeIdx = app.routeIdx === i ? -1 : i; app.dirty = true; refreshSide(true); });
+    }
+    const tb = S.partiesToBoss(s.partyNo);
+    $('next-boss').innerHTML = tb === 0 ? '<b class="boss-now">次は大物！</b>' : `大物まで ${tb} 組`;
+    $('next-hint').innerHTML = app.routeIdx >= 0 && rows[app.routeIdx] ? `${HEROES[rows[app.routeIdx].type].name}：${ROUTES[rows[app.routeIdx].rule]}`
+      : '数字は、いまの組み方で驚く見込み。元気を超えると目を回して帰る。';
+  });
+
+  // 作戦と一声
+  part('stance', String(s.stance), force, () => {
+    $('stance-list').innerHTML = STANCE_IDS.map((id) => `<button class="cmd ${s.stance === id ? 'on' : ''}" data-id="${id}"><i class="ico-stance-${id}"></i><span><b>${STANCES[id].name}</b><small>${STANCES[id].text}</small></span></button>`).join('');
+    for (const b of $('stance-list').querySelectorAll('button')) b.addEventListener('click', () => { play('click'); app.act((st) => S.setStance(st, b.dataset.id)); });
+    $('shout-row').innerHTML = `<button class="shout-btn"><img src="${spriteUrl('lord:true', lordSprite(true))}" alt=""><span><b>魔王の一声</b><small></small></span><span class="shout-bar"><i></i></span></button>`;
+    $('shout-row').querySelector('button').addEventListener('click', () => app.shout());
+  });
+  const ready = S.shoutReady(s);
+  const sb = $('shout-row').querySelector('button');
+  sb.classList.toggle('ready', ready);
+  sb.disabled = !ready;
+  sb.querySelector('small').textContent = ready ? '押すと、中の勇者みんなが驚く' : '驚かせるほどたまる';
+  sb.querySelector('.shout-bar i').style.width = `${Math.round((s.shout / SHOUT_FULL) * 100)}%`;
+
+  // マス
+  const c = app.sel;
+  const it = c >= 0 ? s.mons[c] : null;
+  part('tile', [c, s.ver, c >= 0 ? s.floor[c] : '', it ? `${it.k}${it.r}${s.dex[it.k]?.lv}` : '', c >= 0 && !it && s.floor[c] ? S.fillBlock(s, c) : '', S.floorCount(s)].join('|'), force, () => {
+    const t = tileHtml(s, c);
+    $('tile-title').innerHTML = t.title;
+    $('tile-info').innerHTML = t.html;
+    const ti = $('tile-info');
+    ti.querySelector('[data-act="dig"]')?.addEventListener('click', () => { if (app.act((st) => S.dig(st, app.sel))) play('dig'); });
+    ti.querySelector('[data-act="fill"]')?.addEventListener('click', () => { if (app.act((st) => S.fill(st, app.sel))) play('fill'); });
+    ti.querySelector('[data-act="unplace"]')?.addEventListener('click', () => { app.act((st) => S.unplace(st, app.sel)); play('click'); });
+    ti.querySelector('[data-act="level"]')?.addEventListener('click', (e) => { if (app.act((st) => S.levelUp(st, e.currentTarget.dataset.k))) play('level'); });
+  });
+
+  // 手持ち（同じ物はまとめる）
+  part('hand', JSON.stringify([s.inv, app.selInv, S.placedCount(s), s.rank]), force, () => {
+    $('hand-cap').textContent = `置いた魔物 ${S.placedCount(s)} / ${S.capOf(s)}`;
+    $('hand-cap').classList.toggle('full', S.placedCount(s) >= S.capOf(s));
+    const groups = [];
+    for (const x of s.inv) {
+      const key2 = `${x.k}:${x.r}`;
+      const g = groups.find((y) => y.key === key2);
+      if (g) g.n++; else groups.push({ key: key2, k: x.k, r: x.r, n: 1 });
+    }
+    groups.sort((a, b) => MONSTER_IDS.indexOf(a.k) - MONSTER_IDS.indexOf(b.k) || b.r - a.r);
+    $('hand-list').innerHTML = groups.length ? groups.map((g) => `<button class="chip ${rarFrame(g.k)} ${app.selInv === g.key ? 'on' : ''}" data-key="${g.key}" title="${MONSTERS[g.k].name}${stars(g.r)}">${monImg(g.k)}<span>${MONSTERS[g.k].name}<small>${stars(g.r)}${g.n > 1 ? ` ×${g.n}` : ''}</small></span></button>`).join('')
+      : '<p class="hint">手持ちはありません。上の「召喚」で魔物を呼べます。</p>';
+    for (const b of $('hand-list').querySelectorAll('.chip')) {
+      b.addEventListener('click', () => {
+        if (suppressClick) { suppressClick = false; return; }
+        app.selInv = app.selInv === b.dataset.key ? null : b.dataset.key;
+        app.sel = -1; app.dirty = true; refreshSide(true); mapHint();
+      });
+    }
+    const merges = [];
+    for (const k of MONSTER_IDS) for (let r = 1; r < MAX_RANK; r++) if (S.canMerge(s, k, r)) merges.push([k, r]);
+    $('merge-list').innerHTML = merges.map(([k, r]) => `<button class="btn merge" data-k="${k}" data-r="${r}">${monImg(k, 'tiny')} ${MONSTERS[k].name}${stars(r)} を3つ重ねる → ${stars(r + 1)}</button>`).join('');
+    for (const b of $('merge-list').querySelectorAll('button')) b.addEventListener('click', () => { app.act((st) => S.merge(st, b.dataset.k, Number(b.dataset.r))); play('level'); });
+  });
+
+  updateCosts(document);
+}
+
+// 魔力の要るボタン：足りないあいだは押せない（作り直さずに書き換える）
+function updateCosts(root) {
+  for (const b of root.querySelectorAll('[data-cost]')) b.disabled = app.s.magic < Number(b.dataset.cost);
+}
+
+function monDetail(s, k, r = 1) {
+  const M = MONSTERS[k];
+  const d = s.dex[k];
+  const lv = d?.lv || 1;
+  const amount = Math.max(1, Math.floor((M.pow * STAR_PCT[r - 1] * lvPct(lv)) / 10000));
+  const weakBy = Object.keys(HEROES).filter((t) => HEROES[t].weak === M.fam).map((t) => heroImg(t)).join('');
+  const toughBy = Object.keys(HEROES).filter((t) => HEROES[t].tough === M.fam).map((t) => heroImg(t)).join('');
+  return `<div class="mon-head"><span class="mon-big ${rarFrame(k)}">${monImg(k, 'big')}</span><div>
+      <p class="mon-name"><b>${M.name}</b> <small class="rar-name" style="--c:${RARITY[M.rar].color}">${RARITY[M.rar].name}</small> ${r > 1 ? `<span class="gold">${stars(r)}</span>` : ''}</p>
+      <p>${famTag(M.fam)} Lv <b>${lv}</b></p>
+      <p class="mon-stat">1回 <b>${amount}</b>　<small>${(M.every / 10).toFixed(1)}秒ごと</small></p>
+    </div>${reachMini(M.reach)}</div>
+    <p class="mon-line">届く所：<b>${REACH[M.reach].name}</b>${M.reach === 'step' ? '<small>（踏ませる魔物。床に置く）</small>' : ''}</p>
+    ${M.applies ? `<p class="mon-line">付ける：${statusTag(M.applies)}${STATUS[M.applies].text ? `<small>${STATUS[M.applies].text}</small>` : ''}</p>` : ''}
+    ${M.likes.length ? `<p class="mon-line">好物：${M.likes.map(statusTag).join('')}<small>の勇者に2倍</small></p>` : ''}
+    ${weakBy || toughBy ? `<p class="mon-line who">${weakBy ? `苦手 ${weakBy}` : ''}${toughBy ? `　平気 ${toughBy}` : ''}</p>` : ''}`;
+}
+
+function levelBtn(s, k) {
+  const d = s.dex[k];
+  if (!d) return '';
+  if (d.lv >= LV_MAX) return '<p class="hint">レベルはいちばん上です</p>';
+  const cost = S.levelCost(s, k);
+  return `<button class="btn primary" data-act="level" data-k="${k}" data-cost="${cost}" ${s.magic < cost ? 'disabled' : ''}>レベルを上げる（<span class="ico-magic"></span>${app.fmt(cost)}）<small>Lv${d.lv}→${d.lv + 1}</small></button>`;
+}
+
+function tileHtml(s, c) {
+  const ico = '<span class="ico-magic"></span>';
+  if (c < 0) {
+    return { title: 'マス', html: '<p class="hint">マスを押すと、ここに中身が出ます。</p><ul class="howto small"><li>岩をなぞる：床を敷いて道をのばす</li><li>右クリックでなぞる：床を埋める</li><li>手持ちを押してからマスを押す：魔物を置く</li><li>魔物をドラッグ：動かす</li></ul>' };
   }
-  const tb = partiesToBoss(s.partyNo);
-  $('next-boss').innerHTML = routeType ? `<p class="hint">${HEROES[routeType].name}：${ROUTES[HEROES[routeType].route]}</p>`
-    : tb === 0 ? '<p class="boss-now">次は大物の一団！ 追い返すと大きな当たり</p>' : `<p class="hint">大物まで、あと ${tb} 組</p>`;
-  $('cmd-list').innerHTML = COMMAND_IDS.map((id) => `<button class="cmd ${s.cmd === id ? 'on' : ''}" data-cmd="${id}">${CMD_ICON[id]}<span><b>${COMMANDS[id].name}</b><small>${COMMANDS[id].text}</small></span></button>`).join('');
-  for (const b of $('cmd-list').querySelectorAll('button')) b.addEventListener('click', () => { play('click'); app.command(b.dataset.cmd); });
+  const [x, y] = S.cellXY(s, c);
+  const where = c === S.entryCell(s) ? '入口' : c === S.throneCell(s) ? '魔王の部屋の前' : '';
+  const it = s.mons[c];
+  if (it) {
+    return { title: `${MONSTERS[it.k].name}`, html: `${monDetail(s, it.k, it.r)}<div class="row-btns">${levelBtn(s, it.k)}<button class="btn" data-act="unplace">手持ちへ戻す</button></div>` };
+  }
+  if (s.floor[c]) {
+    const why = S.fillBlock(s, c);
+    return {
+      title: where || '床',
+      html: `<p class="hint">(${x + 1}, ${y + 1}) 勇者が歩く床。魔物も置けます。</p>${why ? `<p class="hint">${why === 'gate' ? '入口と魔王の部屋の前は埋められません。' : why === 'hero' ? '勇者が立っている間は埋められません。' : 'ここを埋めると床がひと続きでなくなります。'}</p>`
+        : `<button class="btn" data-act="fill">埋める（${ico}${S.fillRefund(s)} 戻る）</button>`}`,
+    };
+  }
+  if (S.canDig(s, c)) {
+    const cost = S.nextDigCost(s);
+    return { title: '岩', html: `<p class="hint">(${x + 1}, ${y + 1}) 魔物を置けます（踏ませる魔物は床だけ）。</p><button class="btn primary" data-act="dig" data-cost="${cost}" ${s.magic < cost ? 'disabled' : ''}>床を敷く（${ico}${app.fmt(cost)}）</button>` };
+  }
+  return { title: '岩', html: `<p class="hint">(${x + 1}, ${y + 1}) 床のとなりだけ敷けます。魔物は置けます（踏ませる魔物は床だけ）。</p>` };
+}
 
-  // 部屋
-  $('room-info').innerHTML = roomHtml(s, app.sel);
-  $('room-info').querySelector('[data-act="dig"]')?.addEventListener('click', () => { app.act((st) => dig(st, app.sel)); play('click'); });
-  $('room-info').querySelector('[data-act="unplace"]')?.addEventListener('click', () => { app.act((st) => unplace(st, app.sel)); play('click'); });
+// ---- 召喚 ----
 
-  // 手持ち
-  $('hand-list').innerHTML = s.inv.length ? s.inv.map((it, i) => `<button class="chip ${app.selInv === i ? 'on' : ''}" data-i="${i}" title="${PIECES[it.k].name}">${pieceImg(it.k, it.r)}<span>${PIECES[it.k].name}<small>${stars(it.r)}</small></span></button>`).join('')
-    : '<p class="hint">手持ちはありません。下の「呼ぶ」で魔物と罠を呼べます。</p>';
-  for (const b of $('hand-list').querySelectorAll('.chip')) {
+function showGacha(results = null) {
+  const s = app.s;
+  const pool = S.gachaPool(s);
+  const unowned = pool.filter((k) => !s.dex[k]);
+  const ico = '<span class="ico-magic"></span>';
+  const res = results ? `<div class="g-results ${results.length > 1 ? 'ten' : 'one'}">${results.map((r, i) => `<div class="g-card ${rarFrame(r.k)}" style="--d:${i * 140}ms"><div class="g-back"></div><div class="g-front">${monImg(r.k, 'big')}<b>${MONSTERS[r.k].name}</b>${r.isNew ? '<em class="new">NEW</em>' : '<small>★の材料</small>'}</div></div>`).join('')}</div>` : '';
+  showDialog(`<h2>召喚 <small>魔物を呼ぶ</small></h2>
+    <div class="g-top">
+      <div class="g-rates">${[1, 2, 3].map((r) => `<span class="rar-pill" style="--c:${RARITY[r].color}">${RARITY[r].name} ${RARITY[r].rate}%</span>`).join('')}</div>
+      <div class="g-pity">${unowned.length ? `あと <b>${S.pityLeft(s)}</b> 回で、まだいない魔物が必ず出ます` : 'いまの評判で出る魔物は、全部そろいました'}</div>
+    </div>
+    <div class="g-pool">${pool.map((k) => s.dex[k] ? `<span class="g-pool-m ${rarFrame(k)}" title="${MONSTERS[k].name}">${monImg(k)}</span>` : `<span class="g-pool-m ${rarFrame(k)}" title="まだいない魔物">${shadowImg(k)}</span>`).join('')}</div>
+    <p class="hint">同じ魔物が出たら手持ちに増えます。3つ重ねると★が上がります。評判が上がると、出る魔物が増えます。</p>
+    ${res}
+    <div class="g-btns">
+      <button class="btn g-btn" data-how="ticket" ${s.tickets < 1 ? 'disabled' : ''}><i class="ico-ticket"></i>札で1回<small>のこり ${s.tickets}枚</small></button>
+      <button class="btn g-btn" data-how="one" ${s.magic < gachaPrice(s.rank) ? 'disabled' : ''}>1回<small>${ico}${app.fmt(gachaPrice(s.rank))}</small></button>
+      <button class="btn primary g-btn" data-how="ten" ${s.magic < gachaPrice(s.rank, true) ? 'disabled' : ''}>10回<small>${ico}${app.fmt(gachaPrice(s.rank, true))}（1回分おまけ）</small></button>
+    </div>`, [{ label: '閉じる' }]);
+  $('dialog').classList.add('wide', 'gacha-dlg');
+  for (const b of $('dialog').querySelectorAll('.g-btn')) {
     b.addEventListener('click', () => {
-      if (suppressClick) { suppressClick = false; return; }
-      const i = Number(b.dataset.i);
-      if (app.sel >= 0 && s.grid[app.sel]) { app.act((st) => place(st, i, app.sel)); app.selInv = -1; play('click'); return; }
-      app.selInv = app.selInv === i ? -1 : i; app.dirty = true; refreshSide(true);
+      const got = app.act((st) => S.gacha(st, b.dataset.how));
+      if (!got) return;
+      showGacha(got);
+      const best = Math.max(...got.map((r) => MONSTERS[r.k].rar));
+      got.forEach((r, i) => setTimeout(() => play(MONSTERS[r.k].rar === 3 ? 'gold' : MONSTERS[r.k].rar === 2 ? 'silver' : 'flip'), 140 * i + 260));
+      if (got.some((r) => r.isNew)) setTimeout(() => play('new'), 140 * got.length + 400);
+      void best;
     });
   }
-  const merges = [];
-  for (const k of PIECE_IDS) for (let r = 1; r < MAX_RANK; r++) if (canMerge(s, k, r)) merges.push([k, r]);
-  $('merge-list').innerHTML = merges.map(([k, r]) => `<button class="btn merge" data-k="${k}" data-r="${r}">${pieceImg(k, r, 'tiny')} ${PIECES[k].name}${stars(r)} を3つ重ねる → ${stars(r + 1)}</button>`).join('');
-  for (const b of $('merge-list').querySelectorAll('button')) b.addEventListener('click', () => { app.act((st) => merge(st, b.dataset.k, Number(b.dataset.r))); play('click'); });
-
-  // 呼ぶ
-  const nextUnlock = UNLOCK_ORDER.find((k) => !s.unlocked.includes(k));
-  $('shop-list').innerHTML = PIECE_IDS.map((k) => s.unlocked.includes(k)
-    ? `<button class="chip shop" data-k="${k}" ${s.magic < PIECES[k].price ? 'disabled' : ''} title="${pieceText(k, 1)}">${pieceImg(k)}<span>${PIECES[k].name}<small><span class="ico-magic"></span>${PIECES[k].price}</small></span></button>`
-    : `<div class="chip locked" title="大物を追い返すと仲間になる">${pieceImg(k, 1, 'shadow')}<span>？？？<small>${k === nextUnlock ? '次の大物で' : '大物で'}</small></span></div>`).join('');
-  for (const b of $('shop-list').querySelectorAll('button.chip')) b.addEventListener('click', () => { app.act((st) => buy(st, b.dataset.k)); play('click'); });
-
-  // 帰った一団
-  $('log-list').innerHTML = s.log.slice(0, 6).map((l) => `<div class="log-row"><span>${l.boss ? '<b class="boss-tag">大物</b>' : ''}${l.heroes}人</span><span>目を回した ${l.dizzy}</span><span><span class="ico-magic"></span>+${app.fmt(l.magic)}</span>${l.maxChain ? `<span class="chain">連鎖${l.maxChain}</span>` : '<span></span>'}</div>`).join('') || '<p class="hint">まだ誰も来ていません。</p>';
 }
 
-function applyArt() {
-  setArtStyle(app.settings.art || 'A');
-  sprCache.clear();
-  app.dirty = true; app.pipDirty = true;
-  if (app.pip) app.pip.lastHud = '';
-  refreshSide(true);
-}
+// ---- 図鑑 ----
 
-// 絵の見本を2つ並べる（② で人が選ぶ）
-function showArtSheet() {
-  const keep = artStyle();
-  const rows = [
-    ['魔物', (st) => ['slime', 'wisp', 'bat', 'ghost'].map((k) => pieceSprite(k, 1).toDataURL())],
-    ['罠', (st) => ['pit', 'bucket', 'spin', 'box'].map((k) => pieceSprite(k, 1).toDataURL())],
-    ['段が上がる', (st) => [pieceSprite('slime', 1), pieceSprite('slime', 2), pieceSprite('slime', 3)].map((c) => c.toDataURL())],
-    ['勇者と魔王', (st) => [heroSprite('fighter'), heroSprite('thief'), heroSprite('mage'), heroSprite('priest'), heroSprite('fighter', true), lordSprite()].map((c) => c.toDataURL())],
-  ];
-  const cols = Object.keys(ART_STYLES).map((st) => { setArtStyle(st); return rows.map(([, fn]) => fn(st)); });
-  setArtStyle(keep);
-  const html = rows.map(([name], i) => `<div class="lbl">${name}</div>${cols.map((c) => `<div class="cell">${c[i].map((u) => `<img class="${i === 3 ? 'h' : ''}" src="${u}">`).join('')}</div>`).join('')}`).join('');
-  showDialog(`<h2>絵の見本</h2><p class="hint">同じ形を、2つの描き方で並べました。設定の「絵の見本」で、ゲームの絵も切り替わります。</p>
-    <div class="art-sheet"><div></div>${Object.entries(ART_STYLES).map(([k, v]) => `<div class="head">${k} ${v}</div>`).join('')}${html}</div>`);
-  $('dialog').classList.add('wide');
-}
-
-function pieceText(k, r) {
-  const P = PIECES[k];
-  const parts = [`驚き ${P.base[r - 1]}`];
-  if (P.applies) parts.push(`${STATUS[P.applies].name}にする`);
-  if (P.likes.length) parts.push(`${P.likes.map((x) => STATUS[x].name).join('・')}の勇者なら連鎖`);
-  if (P.drop) parts.push('下に部屋があれば落とす');
-  return parts.join('／');
-}
-
-function roomHtml(s, c) {
-  if (c < 0) return '<p class="hint">格子の部屋を押すと、ここに中身が出ます。部屋の物はドラッグで入れ替え、右クリックで手持ちへ戻せます。</p>';
-  const cell = s.grid[c];
-  const x = c % s.w, y = Math.floor(c / s.w);
-  const where = c === entryCell(s.w, s.h) ? '（入口の部屋）' : c === throneCell(s.w) ? '（魔王の部屋の前）' : '';
-  if (!cell) {
-    if (canDig(s, c)) {
-      const cost = nextDigCost(s);
-      return `<p>岩 <small>(${x + 1}, ${y + 1})</small></p><button class="btn primary" data-act="dig" ${s.magic < cost ? 'disabled' : ''}>部屋を掘る（<span class="ico-magic"></span>${app.fmt(cost)}）</button>`;
+function showDex(focus = null) {
+  const s = app.s;
+  const owned = Object.keys(s.dex).length;
+  const cells = [];
+  for (let i = 0; i < DEX_SIZE; i++) {
+    const k = MONSTER_IDS[i];
+    if (!k) { cells.push('<div class="dex-cell unknown"><span class="q">？</span><small>まだ見ぬ魔物</small></div>'); continue; }
+    const M = MONSTERS[k];
+    if (s.dex[k]) cells.push(`<button class="dex-cell ${rarFrame(k)} ${focus === k ? 'on' : ''}" data-k="${k}">${monImg(k)}<small>${M.name}</small><em>Lv${s.dex[k].lv}</em></button>`);
+    else {
+      const how = M.boss ? '大物の当たり' : M.tier > s.rank ? `評判${M.tier}から` : '召喚で出る';
+      cells.push(`<div class="dex-cell ${rarFrame(k)} locked">${hasSprite(k) ? shadowImg(k) : ''}<small>？？？</small><em>${how}</em></div>`);
     }
-    return `<p>岩 <small>(${x + 1}, ${y + 1})</small></p><p class="hint">部屋のとなりだけ掘れます。</p>`;
   }
-  if (!cell.p) return `<p>空の部屋${where}</p><p class="hint">手持ちを押すと、ここに置きます。</p>`;
-  const P = PIECES[cell.p.k];
-  const weakBy = Object.keys(HEROES).filter((t) => HEROES[t].weak.includes(cell.p.k)).map((t) => heroImg(t, false)).join('');
-  return `<div class="room-piece">${pieceImg(cell.p.k, cell.p.r, 'big')}<div>
-    <p><b>${P.name}</b> <small>${stars(cell.p.r)}</small> ${where}</p>
-    <p>驚き <b>${P.base[cell.p.r - 1]}</b>${P.applies ? ` ／ ${statusTag(P.applies)}にする` : ''}</p>
-    ${P.likes.length ? `<p>連鎖：${P.likes.map(statusTag).join('')}の勇者</p>` : ''}
-    ${P.drop ? '<p class="hint">下に部屋があれば、勇者を落とす</p>' : ''}
-    ${weakBy ? `<p class="weak-by">苦手な勇者 ${weakBy}</p>` : ''}
-  </div></div>
-  <button class="btn" data-act="unplace">手持ちへ戻す</button>`;
+  showDialog(`<h2>図鑑 <small>${owned} / ${DEX_SIZE}</small></h2>
+    <div class="dex">${cells.join('')}</div>
+    <div class="dex-detail">${focus ? `${monDetail(s, focus)}<div class="row-btns">${levelBtn(s, focus)}</div>` : '<p class="hint">仲間の魔物を押すと、くわしく出ます。レベルは同じ魔物みんなに効きます。</p>'}</div>`);
+  $('dialog').classList.add('wide');
+  for (const b of $('dialog').querySelectorAll('.dex-cell[data-k]')) b.addEventListener('click', () => showDex(b.dataset.k));
+  $('dialog').querySelector('[data-act="level"]')?.addEventListener('click', (e) => { if (app.act((st) => S.levelUp(st, e.currentTarget.dataset.k))) { play('level'); showDex(focus); } });
 }
 
 // ---- お知らせ ----
 
 function showDialog(html, buttons = [{ label: '閉じる', primary: true }], { closable = true } = {}) {
   const ov = $('overlay');
-  $('dialog').classList.remove('wide');
+  $('dialog').className = 'dialog';
   $('dialog').innerHTML = html + `<div class="dlg-btns">${buttons.map((b, i) => `<button class="btn ${b.primary ? 'primary' : ''}" data-i="${i}">${b.label}</button>`).join('')}</div>`;
   ov.hidden = false;
   ov.dataset.closable = closable ? '1' : '';
@@ -524,15 +778,15 @@ function showDialog(html, buttons = [{ label: '閉じる', primary: true }], { c
     btn.addEventListener('click', () => { const b = buttons[Number(btn.dataset.i)]; if (b.fn) b.fn(); else closeDialog(); });
   }
 }
-function closeDialog() { $('overlay').hidden = true; $('dialog').classList.remove('wide'); }
+function closeDialog() { $('overlay').hidden = true; $('dialog').className = 'dialog'; }
 
 let toastTimer = 0;
-function toast(html, piece = null) {
+function toast(html, k = null) {
   const el = $('toast');
-  el.innerHTML = (piece ? pieceImg(piece, 1, 'big') : '') + `<span>${html}</span>`;
+  el.innerHTML = (k ? monImg(k, 'big') : '') + `<span>${html}</span>`;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 6000);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 5000);
 }
 $('overlay').addEventListener('click', (e) => { if (e.target.id === 'overlay' && $('overlay').dataset.closable) closeDialog(); });
 
@@ -544,14 +798,17 @@ function dur(ms) {
 }
 
 function showAway(sum) {
-  if (!sum || sum.parties <= 0) return;
+  if (!sum || (sum.parties <= 0 && !sum.bag)) return;
   const capped = sum.awayMs > sum.countedMs;
+  const b = sum.bag;
   showDialog(`<h2>おかえりなさい</h2>
-    <p>${sum.open ? '止まっていた' : '留守の'}間（${dur(sum.awayMs)}）に、勇者の一団が <b>${sum.parties}</b> 組来ました。</p>
+    <p>${sum.open ? '止まっていた' : '留守の'}間（${dur(sum.awayMs)}）に、勇者の一団が <b>${app.fmt(sum.parties)}</b> 組来ました。</p>
     <ul class="away">
       <li>目を回して帰った勇者 <b>${app.fmt(sum.dizzy)}</b> 人</li>
-      <li>たまった魔力 <span class="ico-magic"></span><b>+${app.fmt(sum.magic)}</b></li>
+      <li>たまった魔力 <span class="ico-magic"></span><b>+${app.fmt(sum.magic + (b?.magic || 0))}</b></li>
+      ${b ? `<li>落とし物 <b>${b.n}</b> 個${b.tickets ? `（召喚の札 <b>${b.tickets}</b> 枚）` : ''}</li>` : ''}
       ${sum.bosses ? `<li>追い返した大物 <b>${sum.bosses}</b></li>` : ''}
+      ${sum.ranks ? `<li>評判が <b>${sum.ranks}</b> 上がった</li>` : ''}
     </ul>
     ${capped ? '<p class="hint">12時間を超えた分は、勇者が来ません。</p>' : ''}`);
 }
@@ -560,12 +817,12 @@ function showWelcome() {
   showDialog(`<h2>新米魔王さま、ようこそ</h2>
     <p>勇者を驚かせて、目を回して帰ってもらうダンジョンです。驚きが魔力になります。</p>
     <ol class="howto">
-      <li>このタブで、部屋に魔物と罠を置きます。</li>
-      <li>「宣伝する」で、勇者がたくさん来る区切りを始めます。</li>
-      <li>「小窓で見る」で右下に小窓を出し、このタブは裏に置いたまま仕事へ。</li>
-      <li>区切りが終わると、小さな音と輪の光でお知らせします。</li>
+      <li>岩をなぞって床を敷き、道を曲げて長くします。</li>
+      <li>魔物を道のそばに置きます。届く所を通る間、何度も驚かせます。</li>
+      <li>「召喚」で魔物を呼びます。<b>札が3枚</b>あります。</li>
+      <li>「宣伝する」で勇者がたくさん来る区切りを始め、「小窓で見る」で右下に小窓を出して仕事へ。</li>
     </ol>
-    <p class="hint">${pipSupported ? 'このタブを閉じると小窓も閉じます。' : 'このブラウザでは小窓が使えません。Chrome か Edge なら右下の小窓で眺められます。'}</p>`, [{ label: 'はじめる', primary: true }]);
+    <p class="hint">${pipSupported ? '小窓では、魔王の一声と落とし物を押せます。このタブを閉じると小窓も閉じます。' : 'このブラウザでは小窓が使えません。Chrome か Edge なら右下の小窓で眺められます。'}</p>`, [{ label: 'はじめる', primary: true }]);
 }
 
 function showSettings() {
@@ -573,18 +830,10 @@ function showSettings() {
   showDialog(`<h2>設定</h2>
     <label class="row">音の大きさ <input type="range" id="set-vol" min="0" max="1" step="0.05" value="${st.volume}"></label>
     <label class="row"><input type="checkbox" id="set-mute" ${st.mute ? 'checked' : ''}> 音を切る</label>
-    <h3>絵の見本 <small>試作の間だけ。② で決めたら消す</small></h3>
-    <div class="row-btns"><div class="seg" id="set-art">${Object.entries(ART_STYLES).map(([k, v]) => `<button data-art="${k}" class="${artStyle() === k ? 'on' : ''}">${k} ${v}</button>`).join('')}</div><button class="btn" id="set-sheet">並べて見る</button></div>
     <h3>記録</h3>
     <div class="row-btns"><button class="btn" id="set-export">書き出す</button><button class="btn" id="set-import">読み込む</button><button class="btn danger" id="set-reset">はじめから</button></div>
     <p class="hint">記録はこのブラウザに自動で保存しています。</p>`);
   $('set-vol').addEventListener('input', (e) => { st.volume = Number(e.target.value); setAudio(st); saveSettings(st); play('click'); });
-  $('set-art').addEventListener('click', (e) => {
-    const b = e.target.closest('button'); if (!b) return;
-    st.art = b.dataset.art; saveSettings(st); applyArt();
-    for (const x of $('set-art').querySelectorAll('button')) x.classList.toggle('on', x.dataset.art === st.art);
-  });
-  $('set-sheet').addEventListener('click', showArtSheet);
   $('set-mute').addEventListener('change', (e) => { st.mute = e.target.checked; setAudio(st); saveSettings(st); });
   $('set-export').addEventListener('click', () => {
     const blob = new Blob([exportText(app.s)], { type: 'application/json' });
@@ -598,8 +847,8 @@ function showSettings() {
     inp.onchange = async () => {
       try {
         const o = importText(await inp.files[0].text());
-        app.s = o; app.fx = []; app.fxSeen = 0;
-        catchUpClosed(app.s, now());
+        app.s = S.migrate(o); app.fx = []; app.fxSeen = 0;
+        S.catchUpClosed(app.s, now());
         app.store(); app.dirty = true; refreshSide(true); refreshHud(true); closeDialog();
       } catch (err) { alert(err.message); }
     };
@@ -608,7 +857,7 @@ function showSettings() {
   $('set-reset').addEventListener('click', () => {
     showDialog('<h2>はじめから</h2><p>いまのダンジョンを消して、はじめからにします。元には戻せません（先に「書き出す」で残せます）。</p>', [
       { label: 'やめる', primary: true },
-      { label: '消してはじめから', fn: () => { app.s = newGame(now()); app.fx = []; app.fxSeen = 0; app.sel = -1; app.selInv = -1; app.store(); app.dirty = true; refreshSide(true); refreshHud(true); closeDialog(); } },
+      { label: '消してはじめから', fn: () => { app.s = S.newGame(now(), (Date.now() ^ (Math.random() * 2 ** 31)) >>> 0); app.fx = []; app.fxSeen = 0; app.sel = -1; app.selInv = null; app.store(); app.dirty = true; refreshSide(true); refreshHud(true); closeDialog(); showWelcome(); } },
     ]);
   });
 }
@@ -623,21 +872,25 @@ function initTest() {
     <button data-skip="60000">+1分</button><button data-skip="600000">+10分</button><button data-skip="${H}">+1時間</button>
     <button data-away="${3 * H}">閉じて3時間</button><button data-away="${13 * H}">閉じて13時間</button>
     <span>速さ</span><button data-speed="1">×1</button><button data-speed="10">×10</button><button data-speed="60">×60</button>
-    <button data-magic="1000">魔力+1000</button><button data-reset>試しを消す</button><span id="test-speed"></span>`;
+    <button data-magic="5000">魔力+5000</button><button data-tix="10">札+10</button><button data-fame="1">評判+1</button><button data-shout>一声満タン</button><button data-reset>試しを消す</button><span id="test-speed"></span>`;
   p.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.skip) { skip(Number(b.dataset.skip)); app.update(); }
     if (b.dataset.away) {
       app.store(); app.active = false;
       skip(Number(b.dataset.away));
-      app.s = load(); app.fx = []; app.fxSeen = 0;
-      const sum = catchUpClosed(app.s, now());
+      app.s = S.migrate(load()); app.fx = []; app.fxSeen = 0;
+      const sum = S.catchUpClosed(app.s, now());
       if (sum && app.s.ad.done && app.s.ad.end && app.s.ad.end > now() - sum.awayMs) app.adEndGlow = true;
+      if (sum) sum.bag = S.openBag(app.s);
       app.active = true; app.store();
       showAway(sum);
     }
     if (b.dataset.speed) setSpeed(Number(b.dataset.speed));
     if (b.dataset.magic) app.act((s) => { s.magic += Number(b.dataset.magic); return true; });
+    if (b.dataset.tix) app.act((s) => { s.tickets += Number(b.dataset.tix); return true; });
+    if (b.dataset.fame) { app.act((s) => { if (s.rank < RANK_MAX) S.gainFame(s, FAME_STEPS[s.rank] - s.fame, app.fx); return true; }); app.handleFx(); }
+    if (b.dataset.shout !== undefined) app.act((s) => { s.shout = SHOUT_FULL; return true; });
     if (b.dataset.reset !== undefined) { app.active = false; wipe(); resetTestClock(); location.reload(); return; }
     $('test-speed').textContent = `いま ×${getSpeed()}`;
     app.dirty = true; refreshHud(true); refreshSide(true);
@@ -646,4 +899,6 @@ function initTest() {
 }
 
 window.__mk = app; // 確かめ用
+window.__mkS = S;
+void AD_LENGTHS; void dropSprite;
 boot();

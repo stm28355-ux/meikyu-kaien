@@ -22,8 +22,9 @@ export function save(s) {
 export function wipe() { localStorage.removeItem(KEY); }
 
 function valid(o) {
-  return Number.isInteger(o.w) && Number.isInteger(o.h) && Array.isArray(o.grid) && o.grid.length === o.w * o.h
-    && Array.isArray(o.inv) && Number.isFinite(o.magic) && Number.isFinite(o.clockMs) && o.stats && o.ad;
+  return Number.isInteger(o.w) && Number.isInteger(o.h) && Array.isArray(o.floor) && o.floor.length === o.w * o.h
+    && Array.isArray(o.mons) && o.mons.length === o.w * o.h && Array.isArray(o.heroes) && Array.isArray(o.parties)
+    && Array.isArray(o.inv) && o.dex && Number.isFinite(o.magic) && Number.isFinite(o.clockMs) && o.stats && o.ad;
 }
 
 export function exportText(s) {

@@ -1,194 +1,301 @@
+// 心臓部のテスト（作り直し版）。まとめて計算しても同じ・12時間で止まる・3段の速さ・顔ぶれ・必ず帰る・
+// 道の選び方・届く所と間・好物と連鎖・掘る／埋める・置ける所・重ねる・召喚・広がる・一声・落とし物・見込み
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as S from '../src/core/sim.js';
 import {
-  newGame, advance, step, catchUpClosed, lineup, startAd, dig, buy, place, merge, canMerge,
-  swapRooms, setCommand, distances, throneCell, entryCell, traceHero,
-} from '../src/core/sim.js';
-import { TICK_MS, PARTY_COST, CLOSED_CAP_MS, HERO_IDS, PIECE_IDS, BOSS_EVERY } from '../src/core/data.js';
+  PARTY_COST, RATE, BOSS_EVERY, MONSTERS, PITY, SHOUT_FULL, DROP_LIFE, partySize, MOVE, COMBO_GAP, START_TICKETS, placeCap,
+} from '../src/core/data.js';
 
-const T0 = Date.UTC(2026, 11, 16, 12, 0, 0);
-const MIN = 60000;
+const T0 = 1_700_000_000_000;
+const MIN = 60_000;
 const HOUR = 60 * MIN;
-const clone = (s) => JSON.parse(JSON.stringify(s));
+const clone = (o) => JSON.parse(JSON.stringify(o));
 
-// テストだけで使う決まった数の並び（ゲームの中では乱数を使わない）
-function seq(seed) {
-  let x = seed >>> 0;
-  return () => { x = (x * 1664525 + 1013904223) >>> 0; return x / 2 ** 32; };
-}
-
-function richGame(seed) {
-  const s = newGame(T0);
-  const r = seq(seed);
-  s.magic = 1e6;
-  for (let i = 0; i < 40; i++) { const c = Math.floor(r() * s.w * s.h); dig(s, c); }
-  for (let c = 0; c < s.grid.length; c++) {
-    if (!s.grid[c] || r() < 0.3) continue;
-    const k = PIECE_IDS[Math.floor(r() * PIECE_IDS.length)];
-    s.grid[c].p = { k, r: 1 + Math.floor(r() * 3) };
-  }
-  return s;
-}
-
-test('まとめて進めても、小分けに進めても、1刻みずつでも同じになる', () => {
-  for (const seed of [1, 2, 3]) {
-    const a = richGame(seed);
-    startAd(a, T0 + 5 * MIN, 15);
-    const b = clone(a), c = clone(a);
-    const end = T0 + 2 * HOUR + 1234;
-    advance(a, end);
-    const r = seq(seed + 100);
-    let t = T0;
-    while (t < end) { t = Math.min(end, t + Math.floor(r() * 90000)); advance(b, t); }
-    const n = Math.floor((end - T0) / TICK_MS);
-    for (let i = 0; i < n; i++) step(c);
-    assert.deepEqual(b, a);
-    assert.deepEqual(c, a);
-    assert.ok(a.stats.parties > 50, `一団が来ている（${a.stats.parties}）`);
-  }
-});
-
-test('閉じている間は12時間で止まる', () => {
-  const a = newGame(T0), b = newGame(T0);
-  const sa = catchUpClosed(a, T0 + 12 * HOUR);
-  const sb = catchUpClosed(b, T0 + 30 * HOUR);
-  assert.equal(sa.parties, sb.parties);
-  assert.equal(a.magic, b.magic);
-  assert.equal(b.clockMs, T0 + 30 * HOUR);
-  assert.ok(sa.parties > 0);
-});
-
-test('来る速さは 宣伝中 > 宣伝のあと > 閉じている間', () => {
-  const ad = newGame(T0); startAd(ad, T0, 600);
-  const open = newGame(T0);
-  const closed = newGame(T0);
-  ad.meter = open.meter = closed.meter = 0;
-  advance(ad, T0 + 4 * HOUR);
-  advance(open, T0 + 4 * HOUR);
-  advance(closed, T0 + 4 * HOUR, { closed: true });
-  const [a, o, c] = [ad, open, closed].map((s) => s.stats.parties);
-  assert.ok(a > o && o > c, `${a} > ${o} > ${c}`);
-  // 一団が歩く時間があるので比はちょうど 4・10 にはならないが、近い
-  assert.ok(o / c > 2 && o / c < 3, `宣伝のあと / 閉じている間 = ${(o / c).toFixed(2)}`);
-});
-
-test('顔ぶれは番号で決まり、10組ごとに大物', () => {
-  assert.deepEqual(lineup(7), lineup(7));
-  for (let no = 0; no < 40; no++) {
-    const l = lineup(no);
-    assert.equal(l.some((m) => m.boss), no % BOSS_EVERY === BOSS_EVERY - 1);
-    assert.ok(l.length >= 2 && l.length <= 6);
-  }
-});
-
-test('はじめの形で、落とし穴 → 下のスライム の連鎖が起きる', () => {
-  const s = newGame(T0);
-  const fx = [];
-  advance(s, T0 + 2 * MIN, { fx });
-  const chain = fx.find((e) => e.kind === 'hit' && e.piece === 'slime' && e.chain >= 1);
-  assert.ok(chain, '連鎖したスライムの驚きがある');
-});
-
-test('どの形・どの勇者でも、一団は必ず帰る', () => {
-  for (let seed = 1; seed <= 40; seed++) {
-    const s = richGame(seed);
-    s.meter = PARTY_COST;
-    for (let k = 0; k < 8; k++) {
-      const no = s.partyNo;
-      let guard = 0;
-      while (s.partyNo === no || s.party) {
-        step(s);
-        assert.ok(++guard < 20000, `seed ${seed} の一団 ${no} が帰らない`);
+// 線で床を引いた迷宮を作る。lines は [[x,y],[x,y],...] の折れ線の並び
+function maze(lines, mons = [], w = 16, h = 12) {
+  const s = S.newGame(T0);
+  s.w = w; s.h = h;
+  s.floor = Array(w * h).fill(0);
+  s.mons = Array(w * h).fill(null);
+  s.inv = [];
+  for (const pts of lines) {
+    for (let i = 1; i < pts.length; i++) {
+      let [x, y] = pts[i - 1];
+      const [bx, by] = pts[i];
+      while (true) {
+        s.floor[y * w + x] = 1;
+        if (x === bx && y === by) break;
+        x += Math.sign(bx - x); y += Math.sign(by - y);
       }
     }
   }
+  for (const [k, x, y, r = 1] of mons) { s.mons[y * w + x] = { k, r }; if (!s.dex[k]) s.dex[k] = { lv: 1, got: 1 }; }
+  s.ver++;
+  return s;
+}
+// 入口 (1,11) からまっすぐ上がって右へ、魔王の部屋の前 (14,0) へ
+const LINE = [[1, 11], [1, 0], [14, 0]];
+
+function busyGame() {
+  const s = S.newGame(T0);
+  s.magic = 5000;
+  // 道を曲げて、魔物を詰める
+  for (const [x, y] of [[3, 7], [4, 7], [5, 7], [6, 7]]) S.dig(s, S.cellAt(s, x, y));
+  s.inv.push({ k: 'bucket', r: 1 }, { k: 'spin', r: 1 }, { k: 'ghost', r: 2 });
+  s.dex.bucket = { lv: 1, got: 1 }; s.dex.spin = { lv: 1, got: 1 }; s.dex.ghost = { lv: 3, got: 3 };
+  assert.ok(S.place(s, 0, S.cellAt(s, 1, 9)));         // 落とし穴
+  assert.ok(S.place(s, 0, S.cellAt(s, 5, 6)));         // 水がめ
+  assert.ok(S.place(s, 0, S.cellAt(s, 9, 3)));         // ぐるぐる床
+  assert.ok(S.place(s, 0, S.cellAt(s, 4, 5)));         // おばけ★2
+  S.startAd(s, T0, 50);
+  return s;
+}
+
+test('まとめて計算しても、1秒ずつ・1刻みずつと同じ', () => {
+  const a = busyGame(), b = clone(a), c = clone(a);
+  S.advance(a, T0 + 40 * MIN);
+  for (let t = T0; t < T0 + 40 * MIN; t += 1000) S.advance(b, t + 1000);
+  for (let t = T0; t < T0 + 40 * MIN; t += 100) S.advance(c, t + 100);
+  assert.ok(a.stats.parties > 20, `一団が来ている (${a.stats.parties})`);
+  assert.ok(a.stats.dizzy > 0, '目を回した勇者がいる');
+  assert.deepEqual(clone(a), clone(b));
+  assert.deepEqual(clone(a), clone(c));
 });
 
-test('勇者の種類ごとに、ちがう道を通る', () => {
-  // 4×4 を全部掘り、魔物を1つだけ置く
-  const s = newGame(T0);
-  s.magic = 1e6;
-  for (let i = 0; i < 4; i++) for (let c = 0; c < 16; c++) dig(s, c);
-  for (const c of s.grid) c.p = null;
-  s.grid[10].p = { k: 'ghost', r: 1 }; // (2,2)
-  const d = distances(s.grid, s.w, s.h, throneCell(s.w));
-  const big = 999;
-  const fighter = traceHero(s, 'fighter', { hp: big });
-  const thief = traceHero(s, 'thief', { hp: big });
-  const mage = traceHero(s, 'mage', { hp: big });
-  assert.equal(fighter.cells.length, d[entryCell(s.w, s.h)] + 1, '剣士は近道');
-  const thiefRooms = new Set(thief.cells).size;
-  assert.ok(thiefRooms >= 10, `盗賊は寄り道して多くの部屋に寄る（${thiefRooms}）`);
-  assert.ok(mage.cells.includes(10), '魔法使いは魔物の部屋へ寄る');
-  assert.ok(!fighter.cells.includes(10) || d[10] + 1 === d[fighter.cells[fighter.cells.indexOf(10) - 1]]);
+test('閉じている間は12時間で止まる', () => {
+  const a = S.newGame(T0), b = S.newGame(T0);
+  const sumA = S.catchUpClosed(a, T0 + 20 * HOUR);
+  S.advance(b, T0 + 12 * HOUR, { closed: true });
+  assert.equal(sumA.countedMs, 12 * HOUR);
+  assert.equal(a.stats.parties, b.stats.parties);
+  assert.equal(a.clockMs, T0 + 20 * HOUR);
 });
 
-test('一団が中にいる間の組み直しは、次の一団から効く', () => {
-  const s = newGame(T0);
-  s.meter = PARTY_COST;
-  step(s); // 一団が入る
-  assert.ok(s.party);
-  const live = JSON.stringify(s.party.live);
-  swapRooms(s, 4, 9); // 落とし穴とスライムを入れ替える（中の一団には効かない）
-  assert.equal(JSON.stringify(s.party.live), live);
-  while (s.party) step(s);
-  s.meter = PARTY_COST;
-  step(s);
-  assert.equal(JSON.stringify(s.party.live), JSON.stringify(s.grid));
+test('来る速さ：宣伝中 > 宣伝のあと > 閉じている間（1/4・1/10）', () => {
+  const run = (mode) => {
+    const s = S.newGame(T0);
+    s.meter = 0;
+    if (mode === 'ad') S.startAd(s, T0, 61);
+    S.advance(s, T0 + HOUR, { closed: mode === 'closed' });
+    return s.partyNo;
+  };
+  const ad = run('ad'), open = run('open'), closed = run('closed');
+  assert.equal(ad, Math.floor((HOUR / 100) * RATE.ad / PARTY_COST));
+  assert.ok(ad > open && open > closed);
+  assert.ok(open / closed >= 2 && open / closed <= 3);
+});
+
+test('顔ぶれは番号で決まり、10組ごとに大物。人数は評判で増える', () => {
+  assert.deepEqual(S.lineup(5, 1), S.lineup(5, 1));
+  for (let no = 0; no < 40; no++) {
+    const l = S.lineup(no, 1);
+    assert.equal(l.length, partySize(1));
+    assert.equal(l.some((m) => m.boss), no % BOSS_EVERY === BOSS_EVERY - 1);
+  }
+  assert.ok(S.lineup(0, 5).length > S.lineup(0, 1).length);
+  assert.ok(S.lineup(0, 5)[0].hp > S.lineup(0, 1)[0].hp);
+});
+
+test('どの組み方でも、勇者は必ず帰る（行き止まり・はまる・戻る）', () => {
+  const layouts = [
+    busyGame(),
+    maze([LINE, [[1, 6], [8, 6], [8, 9]], [[1, 3], [5, 3]]], [['pit', 8, 9], ['spin', 5, 3], ['spin', 1, 5], ['slime', 2, 4], ['jackbox', 3, 0]]),
+    maze([[[1, 11], [1, 9], [12, 9], [12, 7], [2, 7], [2, 5], [12, 5], [12, 3], [2, 3], [2, 1], [14, 1], [14, 0]]],
+      [['spin', 6, 9], ['spin', 6, 7], ['goo', 6, 5], ['icicle', 6, 3], ['ghost', 7, 6], ['wisp', 7, 4]]),
+  ];
+  for (const s of layouts) {
+    S.startAd(s, T0, 50);
+    S.advance(s, T0 + 30 * MIN);
+    assert.ok(s.stats.heroes > 50);
+    s.meter = -1e12; // もう来ない
+    S.advance(s, s.clockMs + 20 * MIN);
+    assert.equal(s.heroes.length, 0, '中に残っている勇者がいない');
+    assert.equal(s.parties.length, 0);
+  }
+});
+
+test('分かれ道：剣士は近道、盗賊は寄り道、魔法使いは魔物のそばへ', () => {
+  // 本道のとちゅうに行き止まりの横道（4,6)-(8,6)。横道の先に魔物
+  const s = maze([LINE, [[1, 6], [8, 6]]], [['rat', 8, 7]]);
+  const side = S.cellAt(s, 8, 6);
+  const f = S.traceHero(s, 'fighter');
+  const th = S.traceHero(s, 'thief');
+  const m = S.traceHero(s, 'mage');
+  assert.ok(!f.cells.includes(side), '剣士は横道に入らない');
+  assert.ok(th.cells.includes(side), '盗賊は横道の奥まで行く');
+  assert.ok(m.cells.includes(side), '魔法使いは魔物のそばへ寄る');
+  assert.equal(f.cells[f.cells.length - 1], S.throneCell(s));
+  assert.equal(th.cells[th.cells.length - 1], S.throneCell(s));
+  // 魔物がいなければ、魔法使いも近道
+  const s2 = maze([LINE, [[1, 6], [8, 6]]]);
+  assert.ok(!S.traceHero(s2, 'mage').cells.includes(S.cellAt(s2, 8, 6)));
+});
+
+test('届く所にいる間は、魔物の間ごとに何度でも驚く。ねばねばで遅くなると増える', () => {
+  // まっすぐの道のわきに、まわり（3×3）の魔物。届く道は3マス = 12刻み
+  const s = maze([LINE], [['shroom', 2, 6]]);
+  const one = S.traceHero(s, 'fighter');
+  const every = MONSTERS.shroom.every;
+  assert.equal(one.hits, Math.ceil((3 * MOVE) / every), `驚いた回数 ${one.hits}`);
+  // 手前にねばねば床：同じ所を2倍の時間かけて歩く
+  const s2 = maze([LINE], [['shroom', 2, 6], ['goo', 1, 8]]);
+  const two = S.traceHero(s2, 'fighter');
+  assert.ok(two.hits - 1 > one.hits, `ねばねばで増える (${two.hits - 1} > ${one.hits})`);
+});
+
+test('好物の状態なら2倍、苦手のなかまなら2倍、続けて驚くと連鎖が伸びる', () => {
+  const s = maze([LINE], [['candle', 2, 5]]);
+  const h = { type: 'thief', st: {}, boss: false };
+  const it = { k: 'candle', r: 1 };
+  const plain = S.surpriseAmount(s, h, it, false, 1).amount;
+  h.st.sticky = s.tick + 50;
+  assert.equal(S.surpriseAmount(s, h, it, false, 1).amount, plain * 2);
+  const ghost = S.surpriseAmount(s, { type: 'fighter', st: {} }, { k: 'ghost', r: 1 }, false, 1).amount;
+  const ghostP = S.surpriseAmount(s, { type: 'priest', st: {} }, { k: 'ghost', r: 1 }, false, 1).amount;
+  assert.ok(ghost > ghostP * 3, '剣士はおばけが苦手、僧侶は平気');
+  assert.ok(S.surpriseAmount(s, { type: 'thief', st: {} }, it, false, 11).amount > plain, '連鎖で増える');
+  // 魔物を詰めると連鎖が伸びる
+  const dense = maze([LINE], [['rat', 0, 9], ['rat', 2, 8], ['rat', 0, 7], ['rat', 2, 6], ['rat', 0, 5], ['rat', 2, 4]]);
+  assert.equal(S.traceHero(dense, 'fighter').maxCombo, 6, '6マス続けて驚く');
+  void COMBO_GAP;
+});
+
+test('掘るのは床のとなりだけ。埋めると1枚分戻る。入口・魔王の部屋・ひと続きでなくなる所・勇者がいる所は埋めない', () => {
+  const s = S.newGame(T0);
+  s.magic = 1000;
+  assert.ok(!S.canDig(s, S.cellAt(s, 5, 11)), '床から離れた岩は掘れない');
+  const c = S.cellAt(s, 2, 11);
+  const m0 = s.magic, cost = S.nextDigCost(s);
+  assert.ok(S.dig(s, c));
+  assert.equal(s.magic, m0 - cost);
+  assert.equal(S.fill(s, c), true);
+  assert.equal(s.magic, m0, '埋めると敷いた分が戻る');
+  assert.equal(S.fillBlock(s, S.entryCell(s)), 'gate');
+  assert.equal(S.fillBlock(s, S.cellAt(s, 1, 10)), 'split', '道の途中は埋められない');
+  S.dig(s, c);
+  s.heroes.push({ from: c, to: c, mode: 'walk' });
+  assert.equal(S.fillBlock(s, c), 'hero');
+});
+
+test('置ける所：踏ませる魔物は床だけ。ほかは岩にも床にも。入口と魔王の部屋の前には置かない', () => {
+  const s = S.newGame(T0);
+  const rock = S.cellAt(s, 6, 11), floor = S.cellAt(s, 1, 10);
+  assert.equal(S.canPut(s, 'pit', rock), false);
+  assert.equal(S.canPut(s, 'pit', floor), true);
+  assert.equal(S.canPut(s, 'bat', rock), true);
+  assert.equal(S.canPut(s, 'bat', floor), true);
+  assert.equal(S.canPut(s, 'bat', S.entryCell(s)), false);
+  assert.equal(S.canPut(s, 'bat', S.throneCell(s)), false);
+});
+
+test('置ける魔物の数は評判で決まる。いっぱいでも、置いた魔物の上なら入れ替えられる', () => {
+  const s = S.newGame(T0);
+  s.inv = Array.from({ length: 20 }, () => ({ k: 'bat', r: 1 }));
+  let placed = S.placedCount(s);
+  for (let x = 0; x < 16 && placed < placeCap(1); x++) if (S.place(s, 0, S.cellAt(s, x, 0))) placed++;
+  assert.equal(S.placedCount(s), placeCap(1));
+  assert.equal(S.place(s, 0, S.cellAt(s, 5, 11)), false, 'いっぱい');
+  assert.ok(S.place(s, 0, S.cellAt(s, 2, 10)), '置いた魔物と入れ替え');
+  assert.equal(S.placedCount(s), placeCap(1));
 });
 
 test('同じ物を3つ重ねると必ず1段上がる', () => {
-  const s = newGame(T0);
-  s.magic = 1000;
-  for (let i = 0; i < 3; i++) assert.ok(buy(s, 'slime'));
-  assert.ok(canMerge(s, 'slime', 1));
-  assert.ok(merge(s, 'slime', 1));
-  assert.ok(s.inv.some((it) => it.k === 'slime' && it.r === 2));
-  assert.ok(!canMerge(s, 'slime', 1));
-  assert.ok(!buy(s, 'ghost'), 'まだ仲間になっていない物は呼べない');
+  const s = S.newGame(T0);
+  s.inv = [{ k: 'slime', r: 1 }, { k: 'slime', r: 1 }, { k: 'bat', r: 1 }, { k: 'slime', r: 1 }];
+  assert.ok(S.canMerge(s, 'slime', 1));
+  assert.ok(S.merge(s, 'slime', 1));
+  assert.deepEqual(s.inv, [{ k: 'bat', r: 1 }, { k: 'slime', r: 2 }]);
+  assert.equal(S.canMerge(s, 'slime', 2), false);
 });
 
-test('大物を追い返すと、決まった順に新しい物が仲間になる', () => {
-  const s = richGame(3);
-  for (const c of s.grid) if (c) c.p = { k: 'ghost', r: 3 };
-  s.partyNo = 9; // 次が大物
-  s.meter = PARTY_COST;
+test('召喚：同じ種なら同じ結果。10回でまだいない魔物が必ず出る。札でも呼べる', () => {
+  const a = S.newGame(T0, 123), b = S.newGame(T0, 123);
+  a.magic = b.magic = 100000;
+  assert.deepEqual(S.gacha(a, 'ten'), S.gacha(b, 'ten'));
+  for (let seed = 1; seed < 60; seed++) {
+    const s = S.newGame(T0, seed);
+    s.magic = 1e7;
+    for (let i = 0; i < 6; i++) {
+      const before = Object.keys(s.dex).length;
+      const pool = S.gachaPool(s).filter((k) => !s.dex[k]).length;
+      const got = S.gacha(s, 'ten');
+      if (pool > 0) assert.ok(Object.keys(s.dex).length > before, `種${seed}：10回で新しい魔物`);
+      assert.equal(got.length, 10);
+    }
+  }
+  const s = S.newGame(T0);
+  assert.equal(s.tickets, START_TICKETS);
+  assert.equal(S.gacha(s, 'ticket').length, 1);
+  assert.equal(s.tickets, START_TICKETS - 1);
+  s.tickets = 0;
+  assert.equal(S.gacha(s, 'ticket'), null);
+  void PITY;
+});
+
+test('評判で広がる：床と魔物はそのまま、入口と魔王の部屋へ床がのびる', () => {
+  const s = busyGame();
+  S.advance(s, T0 + 5 * MIN);
+  const before = S.floorCount(s);
+  const mons = s.mons.filter(Boolean).length;
+  const w2 = s.w + 2;
+  assert.ok(S.expand(s, w2, s.h + 2));
+  assert.equal(s.w, w2);
+  assert.ok(S.floorCount(s) > before);
+  assert.equal(s.mons.filter(Boolean).length, mons);
+  assert.ok(S.distToThrone(s)[S.entryCell(s)] > 0, '入口から魔王の部屋へ行ける');
+  s.meter = -1e12;
+  S.advance(s, s.clockMs + 20 * MIN);
+  assert.equal(s.heroes.length, 0, '広がった後も勇者は帰る');
+});
+
+test('魔王の一声：たまったら、中の勇者みんなが驚く', () => {
+  const s = S.newGame(T0);
+  S.startAd(s, T0, 25);
+  S.advance(s, T0 + 30_000);
+  const walking = s.heroes.filter((h) => S.heroCell(h) >= 0).length;
+  assert.ok(walking > 0);
+  assert.equal(S.shout(s), false, 'たまる前は押せない');
+  s.shout = SHOUT_FULL;
   const fx = [];
-  for (let i = 0; i < 5000 && s.stats.parties < 1; i++) step(s, false, fx);
-  assert.equal(s.stats.bosses, 1);
-  assert.equal(s.bossLevel, 1);
-  assert.ok(s.unlocked.includes('ghost'));
-  assert.ok(fx.some((e) => e.kind === 'reward' && e.piece === 'ghost'));
+  assert.ok(S.shout(s, fx));
+  assert.equal(fx.filter((e) => e.kind === 'hit').length, walking);
+  assert.equal(s.shout, 0);
 });
 
-test('号令は次の一団の間だけ効く', () => {
-  const s = newGame(T0);
-  setCommand(s, 'hide');
-  s.meter = PARTY_COST;
-  step(s);
-  assert.equal(s.party.cmd, 'hide');
-  assert.equal(s.cmd, null);
+test('落とし物：30秒で袋へ。拾うとすぐ入る。閉じている間は袋へ', () => {
+  const s = S.newGame(T0);
+  s.drops.push({ id: 0, c: 20, t: s.tick, kind: 'bag', amount: 50 }, { id: 1, c: 21, t: s.tick, kind: 'ticket', amount: 1 });
+  s.nextDropId = 2;
+  const m = s.magic;
+  assert.ok(S.pick(s, 0));
+  assert.equal(s.magic, m + 50);
+  for (let i = 0; i < DROP_LIFE; i++) S.step(s);
+  assert.equal(s.drops.length, 0);
+  assert.equal(s.bag.tickets, 1);
+  const t = s.tickets;
+  S.openBag(s);
+  assert.equal(s.tickets, t + 1);
+  const c = busyGame();
+  S.catchUpClosed(c, T0 + 6 * HOUR);
+  assert.equal(c.drops.length, 0);
+  assert.ok(c.bag.n > 0);
 });
 
-test('部屋は、掘った部屋のとなりにだけ掘れる', () => {
-  const s = newGame(T0);
-  s.magic = 1000;
-  assert.ok(!dig(s, 15)); // 右下は離れている
-  assert.ok(dig(s, 6));   // (2,1) は (2,0) と (1,1) のとなり
-  place(s, 0, 6);
-  assert.equal(s.grid[6].p.k, 'bat');
+test('閉じていた間のまとめは、閉じている速さで進めたのと同じ', () => {
+  const a = busyGame(), b = clone(a);
+  S.catchUpClosed(a, T0 + 5 * HOUR);
+  S.advance(b, T0 + 5 * HOUR, { closed: true });
+  assert.deepEqual(clone(a), clone(b));
 });
 
-test('勇者は全種類が顔ぶれに出る', () => {
-  const seen = new Set();
-  for (let no = 0; no < 20; no++) for (const m of lineup(no)) seen.add(m.type);
-  assert.deepEqual([...seen].sort(), [...HERO_IDS].sort());
-});
-
-test('閉じていた間のまとめは、刻みと同じ計算', () => {
-  const a = richGame(5), b = clone(a);
-  catchUpClosed(a, T0 + 3 * HOUR);
-  advance(b, T0 + 3 * HOUR, { closed: true });
-  assert.deepEqual(a, b);
-  assert.ok(CLOSED_CAP_MS === 12 * HOUR);
+test('見込みは、本当に歩いた勇者と同じ', () => {
+  const s = busyGame();
+  const first = S.lineup(0, s.rank)[0];
+  const tr = S.traceHero(s, first.type, { hp: first.hp });
+  const fx = [];
+  S.advance(s, T0 + 3 * MIN, { fx });
+  const mine = fx.filter((e) => e.id === 0 && e.kind === 'hit');
+  assert.equal(mine.reduce((a, e) => a + e.amount, 0), tr.total);
+  assert.equal(fx.some((e) => e.id === 0 && e.kind === 'dizzy'), tr.end === 'dizzy');
 });

@@ -1,267 +1,377 @@
-// ダンジョンの絵。タブの格子と小窓の縮図が同じ関数で描く。
-// 1ドット = 画面の点の整数倍（決めたこと 12/16：点に合わせる）。横と縦のドット数は窓に合わせて変える。
-import { heroPos, ENTRANCE } from '../core/sim.js';
-import { PIECES, STATUS } from '../core/data.js';
-import { pieceSprite, heroSprite, lordSprite, starSprite } from './sprites.js';
+// ダンジョンの絵。タブと小窓が同じ関数で描く。1マス16ドット。
+// 1ドット = 画面の点の整数倍（12/16：点に合わせる）。小窓は1倍、タブは窓に合う整数倍。
+import { heroPos, heroCell, entryCell, throneCell, ENTRANCE, THRONE } from '../core/sim.js';
+import { MONSTERS, STATUS, STATUS_IDS, REACH } from '../core/data.js';
+import { monSprite, heroSprite, lordSprite, starSprite, dropSprite } from './sprites.js';
 
-export const ROOM = 32;
-export const MARGIN = 12;
-export const mapDots = (w, h) => ({ w: w * ROOM + 2 * MARGIN, h: h * ROOM + 2 * MARGIN });
+export const T = 16;
+export const SIDE = 6;
+export const TOP = 34;    // 上の帯：魔王の部屋（顔まで全部見せる）
+export const BOTTOM = 14; // 下の帯：入口の門
+export const mapDots = (w, h) => ({ w: w * T + 2 * SIDE, h: TOP + h * T + BOTTOM });
 
 const C = {
-  rock: '#2a2238', rockDot: '#3a3050', rockDark: '#1e182a',
-  floor: '#6a5f80', floorLine: '#5a5070', floorHi: '#7c7194',
-  wall: '#14101e', torch: '#ffb347', door: '#c84a4a', carpet: '#a83a5a',
+  rock: '#241d32', rockDot: '#332a46', rockDark: '#1a1424',
+  wall: '#3a2f50', wallTop: '#4a3c64', wallDark: '#2a2140',
+  floorA: '#6a5f82', floorB: '#655a7c', floorHi: '#7c7196', floorLo: '#564c6c', shadow: '#4e4464',
+  carpet: '#a83a5a', carpetHi: '#c84a6a', gold: '#ffd23a',
 };
 
-function hash(n) { n = (n ^ 61) ^ (n >>> 16); n = n + (n << 3); n ^= n >>> 4; n = Math.imul(n, 0x27d4eb2d); return (n ^ (n >>> 15)) >>> 0; }
+function hash(n) { n = (n ^ 61) ^ (n >>> 16); n = Math.imul(n, 0x27d4eb2d); n ^= n >>> 15; return n >>> 0; }
 
-// 岩の地（窓いっぱい。ドット座標で決まった模様）
-function drawRock(g, x0, y0, w, h) {
-  g.fillStyle = C.rock; g.fillRect(x0, y0, w, h);
-  const step = 6;
-  const sx = Math.floor(x0 / step) * step, sy = Math.floor(y0 / step) * step;
-  for (let y = sy; y < y0 + h; y += step) {
-    for (let x = sx; x < x0 + w; x += step) {
-      const v = hash((x * 7349) ^ (y * 2971));
-      if (v % 5 === 0) { g.fillStyle = C.rockDot; g.fillRect(x + (v >> 3) % 4, y + (v >> 5) % 4, 2, 1); }
-      else if (v % 7 === 0) { g.fillStyle = C.rockDark; g.fillRect(x + (v >> 4) % 4, y + (v >> 6) % 4, 1, 2); }
+// ---- 動かない物（床・壁・門・魔王の部屋）は組み直すまで使い回す ----
+let bgKey = '';
+let bgCanvas = null;
+
+function drawBg(s) {
+  const md = mapDots(s.w, s.h);
+  const cv = document.createElement('canvas');
+  cv.width = md.w; cv.height = md.h;
+  const g = cv.getContext('2d');
+  g.fillStyle = C.rock; g.fillRect(0, 0, md.w, md.h);
+  for (let y = 0; y < md.h; y += 4) {
+    for (let x = 0; x < md.w; x += 4) {
+      const v = hash(x * 7349 + y * 2971);
+      if (v % 9 === 0) { g.fillStyle = C.rockDot; g.fillRect(x + (v >> 4) % 3, y + (v >> 6) % 3, 2, 1); }
+      else if (v % 13 === 0) { g.fillStyle = C.rockDark; g.fillRect(x + (v >> 4) % 3, y, 1, 2); }
     }
   }
-}
-
-function roomXY(c, w) { return [MARGIN + (c % w) * ROOM, MARGIN + Math.floor(c / w) * ROOM]; }
-
-function drawRooms(g, grid, w, h) {
-  for (let c = 0; c < grid.length; c++) {
-    if (!grid[c]) continue;
-    const [x, y] = roomXY(c, w);
-    g.fillStyle = C.floor; g.fillRect(x, y, ROOM, ROOM);
-    // 床の石
-    g.fillStyle = C.floorLine;
-    for (let k = 0; k < ROOM; k += 8) { g.fillRect(x, y + k, ROOM, 1); }
-    for (let k = 0; k < 4; k++) g.fillRect(x + ((k % 2) ? 12 : 4) + (c % 3) * 4, y + k * 8, 1, 8);
-    g.fillStyle = C.floorHi; g.fillRect(x + 1, y + 1, ROOM - 2, 1);
-  }
-  // 壁：となりが岩なら壁を描く
-  g.fillStyle = C.wall;
-  for (let c = 0; c < grid.length; c++) {
-    if (!grid[c]) continue;
-    const [x, y] = roomXY(c, w);
-    const cx = c % w, cy = Math.floor(c / w);
-    if (cy === 0 || !grid[c - w]) g.fillRect(x, y, ROOM, 2);
-    if (cy === h - 1 || !grid[c + w]) g.fillRect(x, y + ROOM - 2, ROOM, 2);
-    if (cx === 0 || !grid[c - 1]) g.fillRect(x, y, 2, ROOM);
-    if (cx === w - 1 || !grid[c + 1]) g.fillRect(x + ROOM - 2, y, 2, ROOM);
-  }
-}
-
-function drawGates(g, w, h, tick) {
-  // 入口（左下の部屋の下）
-  const ex = MARGIN + 8, ey = MARGIN + h * ROOM - 2;
-  g.fillStyle = '#4a3a2a'; g.fillRect(ex - 2, ey, 20, MARGIN + 2);
-  g.fillStyle = '#d8c0a0'; g.fillRect(ex, ey, 16, MARGIN);
-  g.fillStyle = C.floor; g.fillRect(ex + 2, ey, 12, MARGIN);
-  // 魔王の部屋（右上の部屋の上）
-  const tx = MARGIN + (w - 1) * ROOM + 6;
-  g.fillStyle = C.carpet; g.fillRect(tx, 0, 20, MARGIN + 2);
-  g.fillStyle = '#ffd23a'; g.fillRect(tx, 0, 1, MARGIN + 2); g.fillRect(tx + 19, 0, 1, MARGIN + 2);
-  // たいまつ
-  const f = (tick >> 2) & 1;
-  for (const [x, y] of [[MARGIN - 6, MARGIN + h * ROOM - 10], [MARGIN + w * ROOM + 2, MARGIN + 4]]) {
-    g.fillStyle = '#6a4a2a'; g.fillRect(x + 1, y + 3, 2, 5);
-    g.fillStyle = C.torch; g.fillRect(x, y + f, 4, 3 - f);
-    g.fillStyle = '#fff2a0'; g.fillRect(x + 1, y + 1, 2, 1);
-  }
-}
-
-function drawPieces(g, grid, w) {
-  for (let c = 0; c < grid.length; c++) {
-    const cell = grid[c];
-    if (!cell || !cell.p) continue;
-    const [x, y] = roomXY(c, w);
-    g.drawImage(pieceSprite(cell.p.k, cell.p.r), x - 1, y - 1);
-  }
-}
-
-function drawHeroes(g, s, frac) {
-  const p = s.party;
-  if (!p) return;
-  const star = starSprite();
-  for (const h of p.heroes) {
-    if (h.mode === 'out') continue;
-    const [rx, ry] = heroPos(s, h, frac);
-    const size = h.boss ? 24 : 16;
-    let x = Math.round(MARGIN + rx * ROOM - size / 2);
-    let y = Math.round(MARGIN + ry * ROOM - size + 4);
-    const walking = h.mode === 'walk' || h.mode === 'leave' || h.mode === 'throne';
-    const frame = walking ? ((s.tick + h.id) >> 2) & 1 : 0;
-    if (h.mode === 'dizzy' || h.mode === 'leave') x += ((s.tick >> 1) & 1) ? 1 : -1;
-    if (h.mode === 'fall') y += 2;
-    if (h.to === ENTRANCE && h.mode === 'walk') continue;
-    g.drawImage(heroSprite(h.type, h.boss, frame), x - 1, y - 1);
-    if (h.mode === 'dizzy' || h.mode === 'leave') {
-      for (let k = 0; k < 3; k++) {
-        const a = (s.tick + frac) * 0.35 + (k * Math.PI * 2) / 3;
-        g.drawImage(star, Math.round(x + size / 2 - 2 + Math.cos(a) * 6), Math.round(y - 3 + Math.sin(a) * 2));
+  const fl = (x, y) => x >= 0 && y >= 0 && x < s.w && y < s.h && s.floor[y * s.w + x];
+  for (let y = 0; y < s.h; y++) {
+    for (let x = 0; x < s.w; x++) {
+      const px = SIDE + x * T, py = TOP + y * T;
+      if (fl(x, y)) {
+        g.fillStyle = (x + y) % 2 ? C.floorA : C.floorB; g.fillRect(px, py, T, T);
+        const v = hash(x * 131 + y * 977);
+        g.fillStyle = C.floorLo; g.fillRect(px + (v % 9) + 2, py + ((v >> 5) % 9) + 3, 3, 1);
+        g.fillStyle = C.floorHi; g.fillRect(px + 1, py + 1, 1, 1);
+        // 上が岩なら、壁の影
+        if (!fl(x, y - 1)) { g.fillStyle = C.shadow; g.fillRect(px, py, T, 3); }
+        if (!fl(x - 1, y)) { g.fillStyle = C.shadow; g.fillRect(px, py, 1, T); }
+      } else if (fl(x - 1, y) || fl(x + 1, y) || fl(x, y - 1) || fl(x, y + 1)) {
+        // 床のとなりの岩は壁（魔物が住めるくぼみ）
+        g.fillStyle = C.wall; g.fillRect(px, py, T, T);
+        g.fillStyle = C.wallTop; g.fillRect(px, py, T, 2);
+        g.fillStyle = C.wallDark; g.fillRect(px, py + T - 1, T, 1);
+        if (fl(x, y + 1)) { g.fillStyle = '#5a4c78'; g.fillRect(px, py + T - 3, T, 2); }
       }
-    } else if (h.st) {
-      g.fillStyle = STATUS[h.st].color;
-      g.fillRect(x + size / 2 - 2, y - 4, 4, 3);
     }
   }
+  // 入口の門（下）
+  const [ex] = [1];
+  const gx = SIDE + ex * T, gy = TOP + s.h * T;
+  g.fillStyle = C.floorB; g.fillRect(gx, gy, T, BOTTOM);
+  g.fillStyle = '#8a6a4a'; g.fillRect(gx - 3, gy, 3, BOTTOM); g.fillRect(gx + T, gy, 3, BOTTOM);
+  g.fillStyle = '#b08a5a'; g.fillRect(gx - 3, gy, 3, 1); g.fillRect(gx + T, gy, 3, 1);
+  g.fillStyle = '#ffd23a'; g.fillRect(gx + 2, gy + BOTTOM - 3, T - 4, 1);
+  // 魔王の部屋（上の帯、魔王の部屋の前のマスの上）
+  const tx = s.w - 2;
+  const rx = SIDE + (tx - 2) * T, rw = 5 * T, rpx = SIDE + tx * T;
+  g.fillStyle = '#3a1e3e'; g.fillRect(rx, 0, rw, TOP);
+  g.fillStyle = '#5a2a4a'; g.fillRect(rx, 0, rw, 3);
+  for (let k = 0; k < rw; k += 8) { g.fillStyle = '#4a2448'; g.fillRect(rx + k, 5 + ((k / 8) % 2) * 3, 6, 1); }
+  g.fillStyle = C.carpet; g.fillRect(rpx + 2, 6, T - 4, TOP - 6);
+  g.fillStyle = C.carpetHi; g.fillRect(rpx + 2, 6, 1, TOP - 6); g.fillRect(rpx + T - 3, 6, 1, TOP - 6);
+  g.fillStyle = '#2a1430'; g.fillRect(rx - 1, 0, 1, TOP); g.fillRect(rx + rw, 0, 1, TOP);
+  // 玉座
+  g.fillStyle = '#7a3a8a'; g.fillRect(rpx - 2, 2, T + 4, 16);
+  g.fillStyle = C.gold; g.fillRect(rpx - 2, 2, T + 4, 2); g.fillRect(rpx - 2, 2, 2, 16); g.fillRect(rpx + T, 2, 2, 16);
+  return cv;
 }
 
-function drawLord(g, w, tick, surprised) {
-  const tx = MARGIN + (w - 1) * ROOM + 4;
-  const bob = surprised ? -3 : ((tick >> 3) & 1);
-  g.save();
-  g.beginPath(); g.rect(tx - 4, 0, 32, MARGIN); g.clip();
-  g.drawImage(lordSprite(), tx - 1, -13 + bob);
-  g.restore();
+function torch(g, x, y, tick) {
+  const f = (tick >> 2) & 1;
+  g.fillStyle = '#6a4a2a'; g.fillRect(x + 1, y + 3, 2, 5);
+  g.fillStyle = '#ff9a3a'; g.fillRect(x, y + f, 4, 3 - f);
+  g.fillStyle = '#fff2a0'; g.fillRect(x + 1, y + 1, 2, 1);
 }
 
-// 描く：canvas の実寸に合わせて整数倍で描く。o = { frac, live, sel, fx, tick, view }
+const tileXY = (s, c) => [SIDE + (c % s.w) * T, TOP + Math.floor(c / s.w) * T];
+const FX_LIFE = 12;
+
+// 描く：canvas の実寸に合わせて整数倍で描く。
+// o = { frac, fx, sel, reach: [マス], ghost: {k, c, ok}, route: [マス], small, hoverDrop }
 export function render(cv, s, o = {}) {
   const dpr = cv.ownerDocument.defaultView.devicePixelRatio || 1;
   const cw = Math.max(1, Math.round(cv.clientWidth * dpr));
   const ch = Math.max(1, Math.round(cv.clientHeight * dpr));
   if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
   const g = cv.getContext('2d');
-  const grid = o.live && s.party ? s.party.live : s.grid;
-  const w = o.live && s.party ? s.party.w : s.w;
-  const h = o.live && s.party ? s.party.h : s.h;
-  const md = mapDots(w, h);
+  const md = mapDots(s.w, s.h);
   const scale = Math.max(1, Math.floor(Math.min(cw / md.w, ch / md.h)));
   const lw = Math.ceil(cw / scale), lh = Math.ceil(ch / scale);
   const ox = Math.floor((lw - md.w) / 2), oy = Math.floor((lh - md.h) / 2);
   g.setTransform(scale, 0, 0, scale, 0, 0);
   g.imageSmoothingEnabled = false;
-  drawRock(g, 0, 0, lw, lh);
+  g.fillStyle = C.rockDark; g.fillRect(0, 0, lw, lh);
+  const key = `${s.ver}:${s.w}:${s.h}`;
+  if (key !== bgKey) { bgCanvas = drawBg(s); bgKey = key; }
   g.translate(ox, oy);
-  const tick = s.tick;
-  drawRooms(g, grid, w, h);
-  drawGates(g, w, h, tick);
-  if (o.changed) drawChanged(g, s, w);
-  drawPieces(g, grid, w);
-  if (o.sel != null && o.sel >= 0) drawSel(g, o.sel, w, tick, grid[o.sel]);
-  if (o.route) drawRoute(g, o.route, w, h);
-  const surprised = s.party?.heroes.some((x) => x.mode === 'lord');
-  drawLord(g, w, tick, surprised);
-  drawHeroes(g, s, o.frac || 0);
+  g.drawImage(bgCanvas, 0, 0);
+  const tick = s.tick, frac = o.frac || 0, fx = o.fx || [];
+  const now = tick + frac;
+
+  // たいまつ
+  const tx = s.w - 2;
+  torch(g, SIDE + (tx - 2) * T + 4, 12, tick);
+  torch(g, SIDE + (tx + 3) * T - 8, 12, tick + 2);
+  torch(g, SIDE + T - 8, TOP + s.h * T + 2, tick + 1);
+
+  if (o.reach?.length) drawReach(g, s, o.reach, tick);
+  if (o.route?.length) drawRoute(g, s, o.route, tick);
+
+  // 驚かせた魔物はぴょんと跳ねる
+  const bump = new Map();
+  for (const e of fx) if (e.kind === 'hit' && e.c >= 0 && now - e.t < 4) bump.set(e.c, 1);
+  const awake = s.heroes.length > 0;
+  for (let c = 0; c < s.mons.length; c++) {
+    const it = s.mons[c];
+    if (!it) continue;
+    const [x, y] = tileXY(s, c);
+    const step = MONSTERS[it.k].reach === 'step';
+    let dy = 0;
+    if (bump.has(c)) dy = -2;
+    else if (awake && !step) dy = -(((tick >> 3) + c) & 1);
+    if (o.ghost && o.ghost.c === c) g.globalAlpha = 0.35;
+    g.drawImage(monSprite(it.k), x - 1, y - 1 + dy);
+    g.globalAlpha = 1;
+    if (it.r > 1) drawStars(g, x, y, it.r);
+  }
+  if (o.ghost && o.ghost.c >= 0) {
+    const [x, y] = tileXY(s, o.ghost.c);
+    g.globalAlpha = o.ghost.ok ? 0.8 : 0.35;
+    g.drawImage(monSprite(o.ghost.k), x - 1, y - 2);
+    g.globalAlpha = 1;
+    if (!o.ghost.ok) { g.fillStyle = '#ff6a6a'; g.fillRect(x + 2, y + 7, 12, 2); }
+  }
+
+  // 落とし物
+  for (const d of s.drops) {
+    const [x, y] = tileXY(s, d.c);
+    const sp = dropSprite(d.kind);
+    const b = ((tick + d.id * 3) >> 2) & 1;
+    g.drawImage(sp, x + 8 - sp.width / 2, y + 6 - sp.height / 2 - b);
+    if (((tick + d.id) >> 1) % 6 === 0) { g.fillStyle = '#ffffff'; g.fillRect(x + 12, y + 2, 1, 1); }
+    if (o.hoverDrop === d.id) { g.strokeStyle = '#ffe36a'; g.lineWidth = 1; g.strokeRect(x + 1.5, y + 0.5, T - 3, T - 3); }
+  }
+
+  drawLord(g, s, fx, now);
+  drawHeroes(g, s, frac);
+  if (o.sel != null && o.sel >= 0) drawSel(g, s, o.sel, tick);
+
   // 文字は画面の点で描く（くっきり）
   g.setTransform(1, 0, 0, 1, 0, 0);
-  if (o.fx) drawFx(g, o.fx, s, (ox) * scale, (oy) * scale, scale, w, o.frac || 0, o.small);
+  drawFx(g, s, fx, now, ox * scale, oy * scale, scale, o.small);
   return { scale, ox: ox * scale, oy: oy * scale, md };
 }
 
-function drawSel(g, c, w, tick, cell) {
-  const [x, y] = roomXY(c, w);
-  g.fillStyle = (tick >> 2) & 1 ? '#ffe36a' : '#ffb347';
-  const L = 6;
-  for (const [ax, ay, dx, dy] of [[x, y, 1, 1], [x + ROOM - 1, y, -1, 1], [x, y + ROOM - 1, 1, -1], [x + ROOM - 1, y + ROOM - 1, -1, -1]]) {
-    g.fillRect(Math.min(ax, ax + dx * (L - 1)), ay, L, 1);
-    g.fillRect(ax, Math.min(ay, ay + dy * (L - 1)), 1, L);
-  }
-  if (!cell) { g.fillStyle = 'rgba(255,227,106,0.18)'; g.fillRect(x, y, ROOM, ROOM); }
-}
-
-function drawChanged(g, s, w) {
-  if (!s.party) return;
-  const live = s.party.live;
-  for (let c = 0; c < s.grid.length; c++) {
-    const a = s.grid[c], b = live[c];
-    const same = (!a && !b) || (a && b && JSON.stringify(a.p) === JSON.stringify(b.p));
-    if (same) continue;
-    const [x, y] = roomXY(c, w);
-    g.fillStyle = 'rgba(122,208,255,0.25)'; g.fillRect(x, y, ROOM, ROOM);
+function drawStars(g, x, y, r) {
+  g.fillStyle = r === 3 ? '#ffd23a' : '#ffe36a';
+  for (let k = 0; k < r - 1; k++) {
+    const sx = x + 11 - k * 4, sy = y + 1;
+    g.fillStyle = '#1c1430'; g.fillRect(sx - 1, sy - 1, 5, 5);
+    g.fillStyle = r === 3 ? '#ffd23a' : '#fff2a0'; g.fillRect(sx + 1, sy, 1, 3); g.fillRect(sx, sy + 1, 3, 1);
   }
 }
 
-function drawRoute(g, cells, w) {
-  g.fillStyle = 'rgba(255,255,255,0.55)';
-  for (let i = 1; i < cells.length; i++) {
-    const [ax, ay] = roomXY(cells[i - 1], w), [bx, by] = roomXY(cells[i], w);
-    const n = 8;
-    for (let k = 0; k < n; k++) {
-      const t = k / n;
-      g.fillRect(Math.round(ax + 15 + (bx - ax) * t), Math.round(ay + 15 + (by - ay) * t), 2, 2);
+function drawReach(g, s, cells, tick) {
+  const a = 0.18 + 0.06 * ((tick >> 3) & 1);
+  for (const c of cells) {
+    const [x, y] = tileXY(s, c);
+    g.fillStyle = s.floor[c] ? `rgba(255,227,106,${a + 0.12})` : `rgba(255,227,106,${a * 0.5})`;
+    g.fillRect(x, y, T, T);
+  }
+}
+
+function drawRoute(g, s, cells, tick) {
+  const n = cells.length;
+  for (let i = 0; i < n; i++) {
+    const [x, y] = tileXY(s, cells[i]);
+    const on = ((i - (tick >> 1)) % 6 + 6) % 6 === 0;
+    g.fillStyle = on ? '#ffffff' : 'rgba(255,255,255,0.55)';
+    g.fillRect(x + 7, y + 7, 2, 2);
+  }
+}
+
+function drawLord(g, s, fx, now) {
+  const tx = s.w - 2;
+  let shout = false, jump = 0;
+  for (const e of fx) {
+    const age = now - e.t;
+    if (e.kind === 'shout' && age >= 0 && age < 18) shout = true;
+    if (e.kind === 'throne' && age >= 0 && age < 6) jump = -2;
+  }
+  const bob = shout ? -2 : jump || -(((Math.floor(now) >> 3) & 1));
+  g.drawImage(lordSprite(shout), SIDE + tx * T + T / 2 - 13, 6 + bob);
+}
+
+function drawHeroes(g, s, frac) {
+  const star = starSprite();
+  const list = s.heroes.filter((h) => h.mode !== 'out' && !(h.mode === 'walk' && h.from === ENTRANCE && h.t * 2 < h.dur && h.t < 1));
+  list.sort((a, b) => heroPos(s, a, frac)[1] - heroPos(s, b, frac)[1]);
+  for (const h of list) {
+    const [hx, hy] = heroPos(s, h, frac);
+    const size = h.boss ? 18 : 12;
+    let x = Math.round(SIDE + hx * T - size / 2 + ((h.id * 7) % 5) - 2);
+    let y = Math.round(TOP + hy * T - size + 4);
+    const walking = h.mode === 'walk' || h.mode === 'leave' || h.mode === 'throne';
+    const stuck = h.mode === 'walk' && s.tick < h.stopUntil;
+    const frame = walking && !stuck ? ((s.tick + h.id) >> 1) & 1 : 0;
+    const out = h.mode === 'dizzy' || h.mode === 'leave';
+    if (out) x += ((s.tick >> 1) & 1) ? 1 : -1;
+    if (stuck) y += 3;
+    if (h.mode === 'scared') { g.globalAlpha = Math.max(0, 1 - h.t / 10); y -= h.t; }
+    if (h.mode === 'leave') g.globalAlpha = 0.8;
+    // 入口の門をくぐる間は下を切る
+    if (h.to === ENTRANCE || h.from === ENTRANCE) {
+      g.save(); g.beginPath(); g.rect(x - 4, y - 8, size + 8, TOP + s.h * T + 6 - (y - 8)); g.clip();
+      g.drawImage(heroSprite(h.type, h.boss, frame), x - 1, y - 1);
+      g.restore();
+    } else g.drawImage(heroSprite(h.type, h.boss, frame), x - 1, y - 1);
+    g.globalAlpha = 1;
+    if (out) {
+      for (let k = 0; k < 3; k++) {
+        const a = (s.tick + frac) * 0.45 + (k * Math.PI * 2) / 3;
+        g.drawImage(star, Math.round(x + size / 2 - 3 + Math.cos(a) * 5), Math.round(y - 4 + Math.sin(a) * 1.5));
+      }
+      continue;
+    }
+    if (h.mode !== 'walk') continue;
+    // 元気（減ったら出す）と状態の印
+    const bw = h.boss ? 14 : 9;
+    const bx = x + Math.round((size - bw) / 2), by = y - 3;
+    if (h.hp < h.hpMax) {
+      g.fillStyle = '#1c1430'; g.fillRect(bx - 1, by - 1, bw + 2, 3);
+      g.fillStyle = '#ff8fb0'; g.fillRect(bx, by, Math.max(1, Math.round((bw * h.hp) / h.hpMax)), 1);
+    }
+    let k = 0;
+    for (const st of STATUS_IDS) {
+      if ((h.st[st] || 0) <= s.tick) continue;
+      g.fillStyle = '#1c1430'; g.fillRect(bx + k * 3 - 1, by - 5, 4, 4);
+      g.fillStyle = STATUS[st].color; g.fillRect(bx + k * 3, by - 4, 2, 2);
+      k++;
     }
   }
 }
 
-const FX_LIFE = 14;
-function drawFx(g, fx, s, ox, oy, scale, w, frac, small) {
-  const now = s.tick + frac;
-  const font = small ? 11 : Math.max(12, Math.round(scale * 4.2));
+function drawSel(g, s, c, tick) {
+  const [x, y] = tileXY(s, c);
+  g.fillStyle = (tick >> 2) & 1 ? '#ffe36a' : '#ffb347';
+  const L = 4;
+  for (const [ax, ay, dx, dy] of [[x, y, 1, 1], [x + T - 1, y, -1, 1], [x, y + T - 1, 1, -1], [x + T - 1, y + T - 1, -1, -1]]) {
+    g.fillRect(Math.min(ax, ax + dx * (L - 1)), ay, L, 1);
+    g.fillRect(ax, Math.min(ay, ay + dy * (L - 1)), 1, L);
+  }
+}
+
+function drawFx(g, s, fx, now, ox, oy, scale, small) {
+  const font = small ? 10 : Math.max(11, Math.round(scale * 5));
   g.font = `${font}px "DotGothic16", monospace`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  for (const e of fx) {
-    if (e.kind !== 'hit' && e.kind !== 'dizzy' && e.kind !== 'throne') continue;
+  g.lineJoin = 'round';
+  let shown = 0;
+  for (let i = fx.length - 1; i >= 0 && shown < 48; i--) {
+    const e = fx[i];
+    if (e.kind !== 'hit' && e.kind !== 'dizzy' && e.kind !== 'throne' && e.kind !== 'pick') continue;
     const age = now - e.t;
     if (age < 0 || age > FX_LIFE) continue;
-    let cx, cy;
-    if (e.kind === 'throne') { cx = ox + (MARGIN + (w - 0.5) * ROOM) * scale; cy = oy + MARGIN * scale; }
-    else { const [x, y] = roomXY(e.cell, w); cx = ox + (x + ROOM / 2) * scale; cy = oy + (y + 8) * scale; }
-    const rise = (age / FX_LIFE) * 10 * scale;
-    g.globalAlpha = Math.min(1, (FX_LIFE - age) / 5);
-    let text, color;
-    if (e.kind === 'hit') {
-      text = `+${e.amount}`;
-      color = e.chain > 0 ? '#ffe36a' : e.weak > 100 ? '#ffb347' : '#ffffff';
-    } else if (e.kind === 'dizzy') { text = `+${e.bonus}`; color = '#ff8fd0'; cy -= 6 * scale; }
-    else { text = `+${e.amount}`; color = '#d8b8ff'; }
-    g.lineWidth = Math.max(2, scale * 0.9);
+    shown++;
+    let cx, cy, text, color;
+    if (e.kind === 'throne') {
+      cx = ox + (SIDE + (s.w - 2) * T + T / 2) * scale; cy = oy + 30 * scale;
+      text = `+${e.amount}`; color = '#d8b8ff';
+    } else {
+      const c = e.kind === 'pick' ? e.c : e.at;
+      if (c < 0 || c >= s.w * s.h) continue;
+      cx = ox + (SIDE + (c % s.w) * T + T / 2) * scale;
+      cy = oy + (TOP + Math.floor(c / s.w) * T - 2) * scale;
+      if (e.kind === 'hit') { text = `${e.amount}`; color = e.liked ? '#7af0ff' : e.weak > 100 ? '#ffb347' : e.combo >= 10 ? '#ffe36a' : '#ffffff'; }
+      else if (e.kind === 'dizzy') { text = `+${e.bonus}`; color = '#ff8fd0'; cy -= 8 * scale; }
+      else { text = e.what === 'ticket' ? '札！' : `+${e.amount}`; color = '#ffd23a'; cy -= 6 * scale; }
+    }
+    const rise = (age / FX_LIFE) * 8 * scale;
+    g.globalAlpha = Math.min(1, (FX_LIFE - age) / 4);
+    g.lineWidth = Math.max(2, Math.round(font / 4));
     g.strokeStyle = '#1c1430';
     g.strokeText(text, cx, cy - rise);
     g.fillStyle = color;
     g.fillText(text, cx, cy - rise);
-    if (e.kind === 'hit' && e.chain > 0) {
-      const t2 = `連鎖${e.chain}`;
+    if (e.kind === 'hit' && e.combo >= 5 && age < 8 && e.combo % 5 === 0) {
+      const t2 = `${e.combo}連鎖`;
       g.strokeText(t2, cx, cy - rise - font);
       g.fillStyle = '#ff8fd0';
       g.fillText(t2, cx, cy - rise - font);
     }
   }
   g.globalAlpha = 1;
-  // 大物が来た・当たり：真ん中に大きく
+  // 真ん中に大きく：一声・大物・評判・当たり
   for (const e of fx) {
     const age = now - e.t;
-    const boss = e.kind === 'party' && e.boss;
-    if (!(e.kind === 'reward' || boss) || age < 0 || age > 50) continue;
-    const big = Math.round(font * 1.6);
+    let text = null, color = '#ffd23a', life = 30;
+    if (e.kind === 'shout') { text = 'わっ！！'; color = '#ff8fd0'; life = 18; }
+    if (e.kind === 'party' && e.boss) { text = '大物が来た！'; color = '#ff6a6a'; }
+    if (e.kind === 'rank') { text = `評判 ${e.rank}！`; color = '#7af0ff'; }
+    if (e.kind === 'reward') { text = '当たり！'; }
+    if (!text || age < 0 || age > life) continue;
+    if (e.kind === 'shout') {
+      g.globalAlpha = Math.max(0, 0.35 - age / 40);
+      g.fillStyle = '#ffffff'; g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+    }
+    const big = Math.round(font * (small ? 1.8 : 2));
     g.font = `${big}px "DotGothic16", monospace`;
-    g.globalAlpha = Math.min(1, (50 - age) / 10, age / 3 + 0.2);
-    const cx = g.canvas.width / 2, cy = g.canvas.height * 0.42 - Math.min(age, 10);
-    const text = e.kind === 'reward' ? '当たり！' : '大物が来た！';
-    g.lineWidth = Math.max(3, big / 6);
+    g.globalAlpha = Math.min(1, (life - age) / 6, age / 2 + 0.3);
+    const cx = g.canvas.width / 2, cy = g.canvas.height * 0.45 - Math.min(age, 8) * (small ? 1 : 2);
+    g.lineWidth = Math.max(3, big / 5);
     g.strokeStyle = '#1c1430';
     g.strokeText(text, cx, cy);
-    g.fillStyle = e.kind === 'reward' ? '#ffd23a' : '#ff6a6a';
+    g.fillStyle = color;
     g.fillText(text, cx, cy);
-    if (e.kind === 'reward' && e.piece) {
-      const sp = pieceSprite(e.piece, 1);
-      const k = Math.max(2, Math.round(scale * 1.5));
+    if (e.kind === 'reward' && e.k) {
+      const k = Math.max(2, scale * 2);
       g.imageSmoothingEnabled = false;
-      g.drawImage(sp, Math.round(cx - 17 * k), Math.round(cy + big * 0.7), 34 * k, 34 * k);
+      g.drawImage(monSprite(e.k), Math.round(cx - 9 * k), Math.round(cy + big * 0.6), 18 * k, 18 * k);
     }
+    g.font = `${font}px "DotGothic16", monospace`;
   }
   g.globalAlpha = 1;
 }
 
 // 動く物があるか（なければ描き直さない）
 export function moving(s, fx) {
-  if (s.party) return true;
-  return fx.some((e) => s.tick - e.t <= (e.kind === 'reward' ? 50 : FX_LIFE));
+  if (s.heroes.length || s.drops.length) return true;
+  return fx.some((e) => s.tick - e.t <= 30);
 }
 
-// 画面の点 → 部屋の番号（タブのクリック）
+// 画面の点 → マスの番号
 export function cellFromPoint(info, s, px, py) {
-  const x = (px - info.ox) / info.scale - MARGIN, y = (py - info.oy) / info.scale - MARGIN;
-  const cx = Math.floor(x / ROOM), cy = Math.floor(y / ROOM);
+  const x = (px - info.ox) / info.scale - SIDE, y = (py - info.oy) / info.scale - TOP;
+  const cx = Math.floor(x / T), cy = Math.floor(y / T);
   if (cx < 0 || cy < 0 || cx >= s.w || cy >= s.h) return -1;
   return cy * s.w + cx;
 }
 
-export { PIECES };
+// 画面の点に近い落とし物（小窓とタブで拾う）
+export function dropAt(info, s, px, py) {
+  const x = (px - info.ox) / info.scale, y = (py - info.oy) / info.scale;
+  let best = null, bd = 13 * 13;
+  for (const d of s.drops) {
+    const dx = SIDE + (d.c % s.w) * T + 8 - x, dy = TOP + Math.floor(d.c / s.w) * T + 6 - y;
+    const dd = dx * dx + dy * dy;
+    if (dd < bd) { bd = dd; best = d; }
+  }
+  return best;
+}
+
+// 魔物の届く所（マスの番号）
+export function reachCells(s, k, c) {
+  const out = [];
+  const mx = c % s.w, my = Math.floor(c / s.w);
+  for (const [dx, dy] of REACH[MONSTERS[k].reach].cells) {
+    const x = mx + dx, y = my + dy;
+    if (x >= 0 && y >= 0 && x < s.w && y < s.h) out.push(y * s.w + x);
+  }
+  return out;
+}
+
+export { entryCell, throneCell, heroCell, THRONE };

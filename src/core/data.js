@@ -1,83 +1,163 @@
-// 決まった数と表（運なし）。数はボットで釣り合いを見て直してよい。
+// 決まった数と表。勇者の動きと驚きは運なし（召喚だけ種つきの乱数）。数はボットで釣り合いを見て直してよい。
 // 時間は「刻み」で数える。1刻み = 0.1秒。
 
 export const TICK_MS = 100;
-export const MOVE = 12;          // 部屋から部屋へ歩く刻み（1.2秒）
-export const FALL = 6;           // 落とし穴で下の部屋へ落ちる刻み
-export const ENTER_GAP = 15;     // 一団の勇者が1人ずつ入る間（1.5秒）
-export const DIZZY_WAIT = 18;    // 目を回して星が回る刻み
-export const LEAVE_MOVE = 6;     // 目を回した勇者が帰る速さ（部屋1つの刻み）
-export const THRONE_WAIT = 12;   // 魔王の部屋で驚く刻み
+export const TILE = 16;            // 1マス 16ドット
+export const MOVE = 4;             // 勇者が1マス歩く刻み（2.5マス/秒）
+export const ENTER_GAP = 5;        // 一団の勇者が1人ずつ入る間（行列になる）
+export const DIZZY_WAIT = 15;      // 目を回して星が回る刻み
+export const LEAVE_MOVE = 2;       // 目を回した勇者が入口へ帰る速さ（1マスの刻み）
+export const THRONE_WALK = 6;      // 魔王の部屋へ上がる刻み
+export const SCARED_WAIT = 10;     // 魔王に驚いて消えるまで
+export const STATUS_TICKS = 80;    // 状態が続く刻み（8秒）
+export const STUCK_TICKS = 25;     // はまった勇者が止まる刻み
+export const SPUN_BACK = 2;        // ふらふらの勇者が戻るマス
+export const COMBO_GAP = 25;       // この刻みの内に次の驚きが来ると連鎖が伸びる（2.5秒）
+export const COMBO_STEP = 5;       // 連鎖1つで驚き +5%
+export const COMBO_MAX = 30;       // 連鎖の上乗せは30まで（×4）
 
 // 来客の気配：1刻みにたまる量。宣伝中を1として、宣伝のあと 1/4、閉じている間 1/10（決めたこと2）
 export const RATE = { ad: 20, open: 5, closed: 2 };
-export const PARTY_COST = 20 * 300;            // 宣伝中なら 30秒で次の一団の気配がたまる
+export const PARTY_COST = 20 * 120;            // 宣伝中なら 12秒ごとに一団が来る（前の一団を待たない）
 export const CLOSED_CAP_MS = 12 * 3600 * 1000; // 閉じている間は12時間で止まる
 export const AD_LENGTHS = [15, 25, 50];        // 宣伝の区切り（分）。初めは25分
 export const AD_DEFAULT = 25;
 
-// 勇者の状態（連鎖でつなぐ物）
+// 勇者の状態（時間で消える印）。好物の状態の勇者には驚き2倍
 export const STATUS = {
-  fall:   { name: '落ちた',     color: '#8a6a4a' },
-  sticky: { name: 'ねばねば',   color: '#5fc26b' },
-  dark:   { name: 'まっくら',   color: '#5a4a8a' },
-  wet:    { name: 'びしょぬれ', color: '#4aa3e0' },
-  spun:   { name: 'ふらふら',   color: '#e0b84a' },
+  stuck:  { name: 'はまった',   color: '#c08a4a', text: '2.5秒その場で止まる' },
+  sticky: { name: 'ねばねば',   color: '#5fc26b', text: '歩くのが半分の速さになる' },
+  wet:    { name: 'びしょぬれ', color: '#4aa3e0', text: '' },
+  dark:   { name: 'まっくら',   color: '#8a6ae0', text: '' },
+  spun:   { name: 'ふらふら',   color: '#e0b84a', text: '2マス戻る' },
+};
+export const STATUS_IDS = Object.keys(STATUS);
+
+// 魔物のなかま（勇者の苦手・平気はなかまで決まる）
+export const FAMILY = {
+  puru:  { name: 'ぷるぷる', color: '#5fc26b' },
+  hane:  { name: 'はね',     color: '#8a6ae0' },
+  obake: { name: 'おばけ',   color: '#d8dcf0' },
+  hono:  { name: 'ほのお',   color: '#f08a3c' },
+  kemo:  { name: 'けもの',   color: '#c08a4a' },
+  mono:  { name: 'しかけ',   color: '#e0b84a' },
 };
 
-// 魔物と罠。base は段 1・2・3 の驚き。applies は勇者に付ける状態、likes は連鎖になる状態
-export const PIECES = {
-  // 魔物
-  slime:  { name: 'スライム',   kind: 'monster', base: [2, 4, 7],  applies: 'sticky', likes: ['fall'],          price: 60, color: '#5fc26b' },
-  wisp:   { name: 'ひとだま',   kind: 'monster', base: [3, 6, 10], applies: null,     likes: ['sticky', 'wet'], price: 90, color: '#f08a3c' },
-  bat:    { name: 'コウモリ',   kind: 'monster', base: [2, 4, 7],  applies: 'dark',   likes: [],                price: 60, color: '#7a5ac0' },
-  ghost:  { name: 'おばけ',     kind: 'monster', base: [3, 6, 10], applies: null,     likes: ['dark', 'spun'],  price: 90, color: '#d8dcf0' },
-  // 罠
-  pit:    { name: '落とし穴',   kind: 'trap', base: [1, 2, 4],  applies: 'fall',  likes: [],              price: 45, color: '#8a6a4a', drop: true },
-  bucket: { name: '水がめ',     kind: 'trap', base: [1, 2, 4],  applies: 'wet',   likes: [],              price: 45, color: '#4aa3e0' },
-  spin:   { name: 'ぐるぐる床', kind: 'trap', base: [2, 4, 7],  applies: 'spun',  likes: ['wet', 'fall'], price: 75, color: '#e0b84a' },
-  box:    { name: 'びっくり箱', kind: 'trap', base: [3, 6, 10], applies: null,    likes: ['dark', 'spun'],price: 90, color: '#e05a8a' },
+// 届く所（魔物のマスからのずれ）。踏む = 自分のマスだけ（床に置く）
+const cross = (r) => { const o = [[0, 0]]; for (let k = 1; k <= r; k++) o.push([k, 0], [-k, 0], [0, k], [0, -k]); return o; };
+const square = (r) => { const o = []; for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) o.push([x, y]); return o; };
+const diamond = (r) => square(r).filter(([x, y]) => Math.abs(x) + Math.abs(y) <= r);
+export const REACH = {
+  step: { name: '踏む',     cells: [[0, 0]] },
+  near: { name: 'となり',   cells: cross(1) },
+  ring: { name: 'まわり',   cells: square(1) },
+  line: { name: 'まっすぐ', cells: cross(2) },
+  wide: { name: 'ひろく',   cells: diamond(2) },
 };
-export const PIECE_IDS = Object.keys(PIECES);
-// はじめから呼べる物。ほかは大物を追い返すと、この順に仲間になる（運なし）
-export const START_PIECES = ['slime', 'bat', 'pit', 'bucket'];
-export const UNLOCK_ORDER = ['ghost', 'wisp', 'spin', 'box'];
-export const START_MAGIC = 60;
-export const MAX_RANK = 3;
-export const MERGE_COUNT = 3; // 同じ物を3つ重ねると必ず1段上がる（決めたこと11）
 
-// 勇者。route は分かれ道の選び方（運なし）。weak は苦手（驚き2倍）、tough は平気（半分）
+// めずらしさ：1 銅・2 銀・3 金（段の★とは別）
+export const RARITY = {
+  1: { name: '銅', color: '#c98a5a', rate: 60, lvMul: 100 },
+  2: { name: '銀', color: '#c8d4e8', rate: 30, lvMul: 150 },
+  3: { name: '金', color: '#ffd23a', rate: 10, lvMul: 250 },
+};
+
+// 魔物。pow は ★1・Lv1 の1回の驚き、every は同じ勇者をまた驚かせるまでの刻み。
+// applies は勇者に付ける状態、likes は好物の状態（驚き2倍）。tier はその評判から召喚に出る。boss は大物の当たりだけ
+export const MONSTERS = {
+  // 評判1
+  slime:   { name: 'スライム',     fam: 'puru',  rar: 1, reach: 'near', pow: 3,  every: 8,  applies: 'sticky', likes: ['stuck'],           tier: 1 },
+  bat:     { name: 'コウモリ',     fam: 'hane',  rar: 1, reach: 'line', pow: 3,  every: 12, applies: 'dark',   likes: [],                  tier: 1 },
+  pit:     { name: '落とし穴',     fam: 'mono',  rar: 1, reach: 'step', pow: 6,  every: 20, applies: 'stuck',  likes: [],                  tier: 1 },
+  bucket:  { name: '水がめ',       fam: 'mono',  rar: 1, reach: 'step', pow: 4,  every: 16, applies: 'wet',    likes: [],                  tier: 1 },
+  shroom:  { name: 'おばけきのこ', fam: 'kemo',  rar: 1, reach: 'ring', pow: 2,  every: 10, applies: null,     likes: ['wet'],             tier: 1 },
+  rat:     { name: 'ねずみ',       fam: 'kemo',  rar: 1, reach: 'near', pow: 2,  every: 6,  applies: null,     likes: ['dark'],            tier: 1 },
+  spin:    { name: 'ぐるぐる床',   fam: 'mono',  rar: 1, reach: 'step', pow: 4,  every: 20, applies: 'spun',   likes: ['wet'],             tier: 1 },
+  candle:  { name: 'ろうそく',     fam: 'hono',  rar: 1, reach: 'near', pow: 3,  every: 10, applies: null,     likes: ['sticky'],          tier: 1 },
+  ghost:   { name: 'おばけ',       fam: 'obake', rar: 2, reach: 'wide', pow: 3,  every: 14, applies: null,     likes: ['dark', 'spun'],    tier: 1 },
+  wisp:    { name: 'ひとだま',     fam: 'hono',  rar: 2, reach: 'line', pow: 4,  every: 10, applies: null,     likes: ['sticky', 'stuck'], tier: 1 },
+  jackbox: { name: 'びっくり箱',   fam: 'mono',  rar: 2, reach: 'step', pow: 12, every: 30, applies: null,     likes: ['dark', 'spun'],    tier: 1 },
+  drake:   { name: 'ドラゴンの子', fam: 'hono',  rar: 3, reach: 'ring', pow: 6,  every: 12, applies: null,     likes: ['sticky'],          tier: 1 },
+  // 評判2
+  goo:     { name: 'ねばねば床',   fam: 'puru',  rar: 1, reach: 'step', pow: 3,  every: 10, applies: 'sticky', likes: [],                  tier: 2 },
+  crow:    { name: 'カラス',       fam: 'hane',  rar: 1, reach: 'line', pow: 3,  every: 10, applies: null,     likes: ['stuck'],           tier: 2 },
+  bones:   { name: 'がいこつ',     fam: 'obake', rar: 1, reach: 'near', pow: 4,  every: 12, applies: null,     likes: ['dark'],            tier: 2 },
+  frog:    { name: 'カエル',       fam: 'kemo',  rar: 1, reach: 'near', pow: 3,  every: 10, applies: 'wet',    likes: ['sticky'],          tier: 2 },
+  icicle:  { name: 'つらら',       fam: 'mono',  rar: 2, reach: 'step', pow: 8,  every: 24, applies: 'stuck',  likes: ['wet'],             tier: 2 },
+  lamp:    { name: 'まほうランプ', fam: 'hono',  rar: 2, reach: 'wide', pow: 3,  every: 12, applies: 'spun',   likes: ['dark'],            tier: 2 },
+  // 大物の当たり（金）。追い返した順に仲間になる
+  golem:   { name: 'ゴーレム',     fam: 'mono',  rar: 3, reach: 'ring', pow: 8,  every: 14, applies: 'stuck',  likes: ['spun'],            boss: 1 },
+  vampire: { name: 'きゅうけつき', fam: 'obake', rar: 3, reach: 'wide', pow: 5,  every: 10, applies: 'dark',   likes: ['stuck', 'sticky'], boss: 2 },
+};
+export const MONSTER_IDS = Object.keys(MONSTERS);
+export const BOSS_REWARDS = MONSTER_IDS.filter((k) => MONSTERS[k].boss).sort((a, b) => MONSTERS[a].boss - MONSTERS[b].boss);
+export const DEX_SIZE = 42; // 図鑑の数（工程4 で 42 にそろえる）
+
+export const MAX_RANK = 3;    // 段（★）
+export const MERGE_COUNT = 3; // 同じ物（同じ段）を3つ重ねると必ず1段上がる
+export const STAR_PCT = [100, 200, 350];
+export const LV_MAX = 30;
+export const lvPct = (lv) => 100 + 20 * (lv - 1);
+export function lvCost(k, lv) {
+  return Math.round((300 * RARITY[MONSTERS[k].rar].lvMul / 100) * 1.5 ** (lv - 1));
+}
+
+// 勇者。route は分かれ道の選び方（運なし）。weak は苦手（驚き2倍）、tough は平気（半分）のなかま
 export const HEROES = {
-  fighter: { name: '剣士',     hp: 12, route: 'straight', weak: ['ghost', 'box'],   tough: ['slime'],  color: '#e04848' },
-  thief:   { name: '盗賊',     hp: 8,  route: 'explore',  weak: ['slime', 'bat'],   tough: ['pit', 'box'], color: '#4a9a5a' },
-  mage:    { name: '魔法使い', hp: 7,  route: 'monster',  weak: ['bucket', 'spin'], tough: ['wisp'],   color: '#4a6ae0' },
-  priest:  { name: '僧侶',     hp: 10, route: 'follow',   weak: ['wisp', 'pit'],    tough: ['ghost'],  color: '#e8e0c0' },
+  fighter: { name: '剣士',     hp: 120, route: 'straight', weak: 'obake', tough: 'puru',  rank: 1 },
+  thief:   { name: '盗賊',     hp: 80,  route: 'explore',  weak: 'hane',  tough: 'mono',  rank: 1 },
+  mage:    { name: '魔法使い', hp: 70,  route: 'monster',  weak: 'kemo',  tough: 'hono',  rank: 1 },
+  priest:  { name: '僧侶',     hp: 95,  route: 'follow',   weak: 'mono',  tough: 'obake', rank: 1 },
 };
 export const HERO_IDS = Object.keys(HEROES);
 
 export const ROUTES = {
   straight: 'いちばん近い道で魔王の部屋へ',
-  explore:  'まだ入っていない部屋を、遠い方から寄り道する',
-  monster:  'まだ会っていない魔物のいる部屋へ寄る',
+  explore:  'まだ歩いていない道を、遠い方から寄り道する（行き止まりは戻る）',
+  monster:  'まだ会っていない魔物のそばへ寄る',
   follow:   '前の仲間と同じ選び方をする',
 };
 
-// 号令：次の一団の間だけ効く作戦
-export const COMMANDS = {
-  hide:     { name: '隠れて待て',       text: '勇者ごとに、最初の驚きが2倍' },
-  together: { name: '一斉におどかせ',   text: '連鎖で増える驚きが2倍' },
-  lord:     { name: '魔王さまの出番',   text: '魔王の部屋に着いた勇者の驚きが5倍' },
+// 作戦：変えるまで続く。どれか1つ
+export const STANCES = {
+  hide:     { name: '物かげから', text: '魔物ごとに、勇者への最初の驚きが3倍' },
+  together: { name: 'たたみかけ', text: '連鎖1つの上乗せが +20%（ふだん +10%）' },
+  lord:     { name: '魔王の出番', text: '魔王の部屋の驚きが5倍、魔王の一声が2倍の速さでたまる' },
 };
-export const COMMAND_IDS = Object.keys(COMMANDS);
+export const STANCE_IDS = Object.keys(STANCES);
 
-export const THRONE_SURPRISE = 2;  // 魔王の部屋に着いた勇者の驚き
-export const CHAIN_STEP = 50;      // 連鎖1つで驚き +50%
+export const THRONE_PCT = 10;      // 魔王の部屋に着いた勇者の驚き（元気の%）
+export const SHOUT_FULL = 400;     // 魔王の一声がたまる驚きの回数
+export const SHOUT_PCT = 30;       // 一声で、中の勇者みんなが元気の30%分驚く（大物は10%）
 export const BOSS_EVERY = 10;      // 10組ごとに大物（予告する）
-export const BOSS_HP = 4;          // 大物の元気は、ふつうの勇者の (4 + 追い返した大物の数) 倍
-export const BOSS_BONUS = 3;       // 大物を追い返したおまけは、元気の3倍
+export const BOSS_HP = 8;          // 大物の元気は、ふつうの (8 + 4×追い返した大物の数) 倍
+export const DIZZY_PCT = 50;       // 目を回したおまけは元気の半分（大物は元気と同じ）
+export const BOSS_DIZZY_PCT = 100;
 
-// 部屋を掘る魔力（掘った数で上がる）
-export function digCost(rooms) {
-  const k = Math.max(0, rooms - 8);
-  return 80 + k * 60 + k * k * 10;
+// 落とし物：目を回した勇者の何人めごとに落とすか。5つめごとに召喚の札、ほかは魔力の袋
+export const DROP_EVERY = 6;
+export const DROP_LIFE = 300;      // 30秒で消えて、袋（タブに戻ると入る）へ
+export const DROP_BAG = 5;         // 魔力の袋は勇者の元気の5倍
+export const PICK_SHOUT = 20;      // 拾うと、一声が少したまる
+
+// 評判：目を回した勇者の数（大物は10）。上がると一団が大きく、勇者が強くなり、召喚に出る魔物が増える
+export const FAME_STEPS = [0, 30, 500, 3000, 10000, 25000, 50000, 90000, 150000, 240000];
+export const RANK_MAX = FAME_STEPS.length;
+export const partySize = (rank) => Math.min(12, 3 + rank);
+export const placeCap = (rank) => 6 + 2 * rank; // 置ける魔物の数
+export const hpPct = (rank) => Math.round(100 * 1.8 ** (rank - 1));
+// 広さ：評判で広がる（入口は左下、魔王の部屋は右上のまま）
+export const SIZES = [[1, 16, 12], [4, 18, 14], [7, 20, 16]];
+
+// 召喚
+export const GACHA_PRICE = 15000;  // 評判で上がる（勇者の元気と同じ割合）
+export const GACHA10_PRICE = 135000;
+export const gachaPrice = (rank, ten = false) => Math.round(((ten ? GACHA10_PRICE : GACHA_PRICE) * hpPct(rank)) / 1000) * 10;
+export const PITY = 10;            // 10回で、まだいない魔物が必ず1つ
+export const START_MAGIC = 1000;
+export const START_TICKETS = 5;
+
+// 床を敷く魔力（敷いた数で上がる）。埋めると、いちばん最後の1枚分が戻る
+export function digCost(floors) {
+  return Math.round(20 * 1.06 ** Math.max(0, floors - 30));
 }

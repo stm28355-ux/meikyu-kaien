@@ -13,13 +13,19 @@
 <div id="app">
   <header id="top">
     <div class="brand"><b>迷宮開園</b><small>～右下より失礼します～</small><small id="ver"></small></div>
-    <div class="magic" title="魔力：勇者を驚かせるとたまる"><span class="ico-magic"></span><b id="magic">0</b></div>
+    <div class="res">
+      <div class="magic" title="魔力：勇者を驚かせるとたまる。床・レベル・召喚に使う"><span class="ico-magic"></span><b id="magic">0</b></div>
+      <div class="tix" title="召喚の札：1枚で1回呼べる"><i class="ico-ticket"></i><b id="tickets">0</b></div>
+      <div class="fame" id="fame"><b id="rank">評判 1</b><span class="fame-bar"><i id="fame-bar"></i></span></div>
+    </div>
     <div class="ad" id="ad">
       <div class="ring" id="ring" title="宣伝の残り"><svg viewBox="0 0 44 44"><circle class="ring-bg" cx="22" cy="22" r="18"/><circle class="ring-fg" cx="22" cy="22" r="18"/></svg><b class="ring-text"></b></div>
       <div class="ad-info"><b id="ad-left">宣伝していない</b><small id="ad-rate"></small></div>
       <div class="seg" id="ad-len"><button data-min="15">15分</button><button data-min="25">25分</button><button data-min="50">50分</button></div>
       <button id="ad-start" class="btn primary">宣伝する</button>
     </div>
+    <button id="btn-gacha" class="btn gacha-btn"><svg viewBox="0 0 20 20"><path d="M10 1.5 L12 7 L18 7.5 L13.5 11.5 L15 17.5 L10 14.2 L5 17.5 L6.5 11.5 L2 7.5 L8 7 Z" stroke-width="1.4"/></svg><span>召喚</span><em id="gacha-badge"></em></button>
+    <button id="btn-dex" class="btn"><svg viewBox="0 0 20 20"><rect x="3" y="2.5" width="14" height="15" rx="1.5" fill="none" stroke-width="1.6"/><path d="M6 6.5 H14 M6 10 H14 M6 13.5 H11" stroke-width="1.6"/></svg><span>図鑑</span></button>
     <button id="pip-open" class="btn pip-btn"><svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="12" rx="1.5" fill="none" stroke-width="1.6"/><rect x="10" y="9" width="7" height="5" rx="1"/></svg><span>小窓で見る</span></button>
     <button id="btn-glossary" class="btn icon" title="用語集"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5" fill="none" stroke-width="1.8"/><path d="M7.6 7.8 A2.5 2.5 0 1 1 10.8 10.2 Q10 10.6 10 12" fill="none" stroke-width="1.8"/><circle cx="10" cy="14.6" r="1"/></svg></button>
     <button id="btn-settings" class="btn icon" title="設定"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3" fill="none" stroke-width="1.8"/><path d="M10 2 V5 M10 15 V18 M2 10 H5 M15 10 H18 M4.3 4.3 L6.4 6.4 M13.6 13.6 L15.7 15.7 M4.3 15.7 L6.4 13.6 M13.6 6.4 L15.7 4.3" stroke-width="1.8"/></svg></button>
@@ -29,31 +35,27 @@
     <section id="stage">
       <canvas id="map"></canvas>
       <div id="stage-note"></div>
+      <div id="map-hint"></div>
     </section>
     <aside id="side">
       <section class="card" id="card-next">
-        <h2>次の一団</h2>
+        <h2>次の一団 <small id="next-boss"></small></h2>
         <div id="next-list"></div>
-        <div id="next-boss"></div>
-        <h3>号令 <small>次の一団の間だけ効く</small></h3>
-        <div id="cmd-list" class="cmd-list"></div>
+        <p class="hint" id="next-hint"></p>
       </section>
-      <section class="card" id="card-room">
-        <h2>部屋</h2>
-        <div id="room-info"></div>
+      <section class="card" id="card-stance">
+        <h2>作戦 <small>変えるまで続く</small></h2>
+        <div id="stance-list" class="cmd-list"></div>
+        <div id="shout-row"></div>
+      </section>
+      <section class="card" id="card-tile">
+        <h2 id="tile-title">マス</h2>
+        <div id="tile-info"></div>
       </section>
       <section class="card" id="card-hand">
-        <h2>手持ち <small>押してから部屋を押すと置く</small></h2>
+        <h2>手持ち <small id="hand-cap"></small></h2>
         <div id="hand-list" class="chips"></div>
         <div id="merge-list"></div>
-      </section>
-      <section class="card" id="card-shop">
-        <h2>呼ぶ <small>魔力で魔物と罠を呼ぶ</small></h2>
-        <div id="shop-list" class="chips"></div>
-      </section>
-      <section class="card" id="card-log">
-        <h2>帰った一団</h2>
-        <div id="log-list"></div>
       </section>
     </aside>
   </main>
