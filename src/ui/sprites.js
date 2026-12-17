@@ -277,7 +277,7 @@ export function monShadow(k) {
   return cv;
 }
 
-// ---- 勇者（12×12、大物は 18×18） ----
+// ---- 冒険者（12×12、大物は 18×18） ----
 
 const HERO_LOOK = {
   fighter: { body: '#d84848', hair: '#8a5a2a', item: 'sword' },

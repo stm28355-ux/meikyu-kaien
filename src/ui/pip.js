@@ -42,7 +42,7 @@ export async function openPip(app) {
           <div class="pip-magic"><span class="ico-magic"></span><b></b></div>
           <div class="pip-sub"></div>
         </div>
-        <button class="pip-shout" title="魔王の一声：中の勇者みんなを驚かせる（驚かせるほどたまる）"><img alt=""><span class="pip-shout-bar"><i></i></span><b>一声</b></button>
+        <button class="pip-shout" title="魔王の一声：中の冒険者みんなを驚かせる（驚かせるほどたまる）"><img alt=""><span class="pip-shout-bar"><i></i></span><b>一声</b></button>
       </div>
     </div>`;
   const el = {

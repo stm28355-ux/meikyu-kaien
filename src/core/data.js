@@ -1,17 +1,17 @@
-// 決まった数と表。勇者の動きと驚きは運なし（召喚だけ種つきの乱数）。数はボットで釣り合いを見て直してよい。
+// 決まった数と表。冒険者の動きと驚きは運なし（召喚だけ種つきの乱数）。数はボットで釣り合いを見て直してよい。
 // 時間は「刻み」で数える。1刻み = 0.1秒。
 
 export const TICK_MS = 100;
 export const TILE = 16;            // 1マス 16ドット
-export const MOVE = 4;             // 勇者が1マス歩く刻み（2.5マス/秒）
-export const ENTER_GAP = 5;        // 一団の勇者が1人ずつ入る間（行列になる）
+export const MOVE = 4;             // 冒険者が1マス歩く刻み（2.5マス/秒）
+export const ENTER_GAP = 5;        // 一団の冒険者が1人ずつ入る間（行列になる）
 export const DIZZY_WAIT = 15;      // 目を回して星が回る刻み
-export const LEAVE_MOVE = 2;       // 目を回した勇者が入口へ帰る速さ（1マスの刻み）
+export const LEAVE_MOVE = 2;       // 目を回した冒険者が入口へ帰る速さ（1マスの刻み）
 export const THRONE_WALK = 6;      // 魔王の部屋へ上がる刻み
 export const SCARED_WAIT = 10;     // 魔王に驚いて消えるまで
 export const STATUS_TICKS = 80;    // 状態が続く刻み（8秒）
-export const STUCK_TICKS = 25;     // はまった勇者が止まる刻み
-export const SPUN_BACK = 2;        // ふらふらの勇者が戻るマス
+export const STUCK_TICKS = 25;     // はまった冒険者が止まる刻み
+export const SPUN_BACK = 2;        // ふらふらの冒険者が戻るマス
 export const COMBO_GAP = 25;       // この刻みの内に次の驚きが来ると連鎖が伸びる（2.5秒）
 export const COMBO_STEP = 5;       // 連鎖1つで驚き +5%
 export const COMBO_MAX = 30;       // 連鎖の上乗せは30まで（×4）
@@ -23,17 +23,17 @@ export const CLOSED_CAP_MS = 12 * 3600 * 1000; // 閉じている間は12時間�
 export const AD_LENGTHS = [15, 25, 50];        // 宣伝の区切り（分）。初めは25分
 export const AD_DEFAULT = 25;
 
-// 勇者の状態（時間で消える印）。好物の状態の勇者には驚き2倍
+// 冒険者の状態（時間で消える印）。好物の状態の冒険者には驚き2倍
 export const STATUS = {
-  stuck:  { name: 'はまった',   color: '#c08a4a', text: '2.5秒その場で止まる' },
-  sticky: { name: 'ねばねば',   color: '#5fc26b', text: '歩くのが半分の速さになる' },
-  wet:    { name: 'びしょぬれ', color: '#4aa3e0', text: '' },
-  dark:   { name: 'まっくら',   color: '#8a6ae0', text: '' },
-  spun:   { name: 'ふらふら',   color: '#e0b84a', text: '2マス戻る' },
+  stuck:  { name: 'はまった',   color: '#c08a4a', text: '2.5秒その場で止まる',     not: 'はまらない' },
+  sticky: { name: 'ねばねば',   color: '#5fc26b', text: '歩くのが半分の速さになる', not: 'ねばねばにならない' },
+  wet:    { name: 'びしょぬれ', color: '#4aa3e0', text: '',                         not: 'びしょぬれにならない' },
+  dark:   { name: 'まっくら',   color: '#8a6ae0', text: '',                         not: 'まっくらにならない' },
+  spun:   { name: 'ふらふら',   color: '#e0b84a', text: '2マス戻る',               not: 'ふらふらにならない' },
 };
 export const STATUS_IDS = Object.keys(STATUS);
 
-// 魔物のなかま（勇者の苦手・平気はなかまで決まる）
+// 魔物のなかま（冒険者の苦手・平気はなかまで決まる）
 export const FAMILY = {
   puru:  { name: 'ぷるぷる', color: '#5fc26b' },
   hane:  { name: 'はね',     color: '#8a6ae0' },
@@ -62,8 +62,8 @@ export const RARITY = {
   3: { name: '金', color: '#ffd23a', rate: 10, lvMul: 250 },
 };
 
-// 魔物。pow は ★1・Lv1 の1回の驚き、every は同じ勇者をまた驚かせるまでの刻み。
-// applies は勇者に付ける状態、likes は好物の状態（驚き2倍）。tier はその評判から召喚に出る。boss は大物の当たりだけ。
+// 魔物。pow は ★1・Lv1 の1回の驚き、every は同じ冒険者をまた驚かせるまでの刻み。
+// applies は冒険者に付ける状態、likes は好物の状態（驚き2倍）。tier はその評判から召喚に出る。boss は大物の当たりだけ。
 // cheer は「おうえん」：届く所にいる仲間の魔物の驚きを +cheer%（重なると足す）
 export const MONSTERS = {
   // 評判1
@@ -134,7 +134,7 @@ export function lvCost(k, lv) {
   return Math.round((300 * RARITY[MONSTERS[k].rar].lvMul / 100) * 1.5 ** (lv - 1));
 }
 
-// 勇者。route は分かれ道の選び方（運なし）。weak は苦手（驚き2倍）、tough は平気（半分）のなかま。
+// 冒険者。route は分かれ道の選び方（運なし）。weak は苦手（驚き2倍）、tough は平気（半分）のなかま。
 // immune は付かない状態。rank はその評判から来る
 export const HEROES = {
   fighter: { name: '剣士',     hp: 120, route: 'straight', weak: 'obake', tough: 'puru',  immune: [],         rank: 1 },
@@ -158,43 +158,43 @@ export const ROUTES = {
 
 // 作戦：変えるまで続く。どれか1つ
 export const STANCES = {
-  hide:     { name: '物かげから', text: '魔物ごとに、勇者への最初の驚きが3倍' },
+  hide:     { name: '物かげから', text: '魔物ごとに、冒険者への最初の驚きが3倍' },
   together: { name: 'たたみかけ', text: '連鎖1つの上乗せが +10%（ふだん +5%）' },
   lord:     { name: '魔王の出番', text: '魔王の部屋の驚きが5倍、魔王の一声が2倍の速さでたまる' },
-  boss:     { name: '大物ねらい', text: '大物への驚きが3倍（ふつうの勇者には半分）', rank: 3 },
+  boss:     { name: '大物ねらい', text: '大物への驚きが3倍（ふつうの冒険者には半分）', rank: 3 },
   slow:     { name: 'じっくり',   text: '状態が2倍長く続き、好物の驚きが3倍（ふだん2倍）', rank: 6 },
 };
 export const STANCE_IDS = Object.keys(STANCES);
 export const stanceOpen = (id, rank) => (STANCES[id].rank || 1) <= rank;
 
-export const THRONE_PCT = 10;      // 魔王の部屋に着いた勇者の驚き（元気の%）
+export const THRONE_PCT = 10;      // 魔王の部屋に着いた冒険者の驚き（元気の%）
 export const SHOUT_FULL = 400;     // 魔王の一声がたまる驚きの回数
-export const SHOUT_PCT = 30;       // 一声で、中の勇者みんなが元気の30%分驚く（大物は10%）
+export const SHOUT_PCT = 30;       // 一声で、中の冒険者みんなが元気の30%分驚く（大物は10%）
 export const BOSS_EVERY = 10;      // 10組ごとに大物（予告する）
 export const BOSS_HP = 6;          // 大物の元気は、ふつうの6倍（評判で上がる。追い返した数では上げない）
 export const DIZZY_PCT = 50;       // 目を回したおまけは元気の半分（大物は元気と同じ）
 export const BOSS_DIZZY_PCT = 100;
 
-// 落とし物：目を回した勇者の何人めごとに落とすか。5つめごとに召喚の札、ほかは魔力の袋
+// 落とし物：目を回した冒険者の何人めごとに落とすか。5つめごとに召喚の札、ほかは魔力の袋
 export const DROP_EVERY = 6;
 export const DROP_TICKET = 50;     // 50個めごとの落とし物は召喚の札
 export const DROP_LIFE = 300;      // 30秒で消えて、袋（タブに戻ると入る）へ
-export const DROP_BAG = 5;         // 魔力の袋は勇者の元気の5倍
+export const DROP_BAG = 5;         // 魔力の袋は冒険者の元気の5倍
 export const PICK_SHOUT = 20;      // 拾うと、一声が少したまる
 
-// 評判：目を回した勇者の数（大物は10）。上がると一団が大きく、勇者が強くなり、召喚に出る魔物が増える
+// 評判：目を回した冒険者の数（大物は10）。上がると一団が大きく、冒険者が強くなり、召喚に出る魔物が増える
 export const FAME_STEPS = [0, 30, 500, 3000, 10000, 25000, 50000, 90000, 150000, 200000];
 export const RANK_MAX = FAME_STEPS.length;
 export const partySize = (rank) => Math.min(12, 3 + rank);
 export const placeCap = (rank) => 6 + 2 * rank; // 置ける魔物の数
 export const hpPct = (rank) => Math.round(100 * 1.6 ** (rank - 1));
 // 節目：評判が上がるたびの短い場面。話すのは魔王（lord）と番頭のホネ（clerk）。
-// 開く物（魔物・勇者・作戦・広さ・置ける数）は表から数えて道のりに出す
+// 開く物（魔物・冒険者・作戦・広さ・置ける数）は表から数えて道のりに出す
 export const CHAPTERS = [
   { title: '開園', lines: [
-    ['clerk', '魔王さま。先代さまから継いだこの迷宮、勇者がひとりも来ませぬ'],
+    ['clerk', '魔王さま。先代さまから継いだこの迷宮、冒険者がひとりも来ませぬ'],
     ['lord', 'こわがられてるのかな……。そうだ、驚かせて楽しんでもらう「アトラクション」にしよう！'],
-    ['clerk', '目を回して帰った勇者は、口コミを広めてくれましょう。評判が上がれば、仲間も増えますぞ'],
+    ['clerk', '目を回して帰った冒険者は、口コミを広めてくれましょう。評判が上がれば、仲間も増えますぞ'],
   ] },
   { title: 'はじめての口コミ', lines: [
     ['clerk', '「目が回って最高だった」と、酒場で口コミが立っておりますぞ！'],
@@ -242,7 +242,7 @@ export const CHAPTERS = [
 export const SIZES = [[1, 16, 12], [4, 18, 14], [7, 20, 16]];
 
 // 召喚
-export const GACHA_PRICE = 45000;  // 評判で上がる（勇者の元気と同じ割合）
+export const GACHA_PRICE = 45000;  // 評判で上がる（冒険者の元気と同じ割合）
 export const GACHA10_PRICE = 405000;
 export const gachaPrice = (rank, ten = false) => Math.round(((ten ? GACHA10_PRICE : GACHA_PRICE) * hpPct(rank)) / 1000) * 10;
 export const PITY = 10;            // 10回で、まだいない魔物が必ず1つ

@@ -14,7 +14,7 @@
   <header id="top">
     <div class="brand"><b>迷宮開園</b><small>～右下より失礼します～</small><small id="ver"></small></div>
     <div class="res">
-      <div class="magic" title="魔力：勇者を驚かせるとたまる。床・レベル・召喚に使う"><span class="ico-magic"></span><b id="magic">0</b></div>
+      <div class="magic" title="魔力：冒険者を驚かせるとたまる。床・レベル・召喚に使う"><span class="ico-magic"></span><b id="magic">0</b></div>
       <div class="tix" title="召喚の札：1枚で1回呼べる"><i class="ico-ticket"></i><b id="tickets">0</b></div>
       <div class="fame" id="fame" role="button" tabindex="0"><b id="rank">評判 1</b><span class="fame-bar"><i id="fame-bar"></i></span></div>
     </div>
@@ -36,27 +36,26 @@
       <canvas id="map"></canvas>
       <button id="goal" title="道のり：評判ごとの節目と、そこで開く物"></button>
       <div id="stage-note"></div>
+      <div id="shout-row"></div>
       <div id="map-hint"></div>
     </section>
     <aside id="side">
       <section class="card" id="card-next">
-        <h2>次の一団 <small id="next-boss"></small></h2>
-        <div id="next-list"></div>
+        <h2>冒険者 <span class="tabs" id="hero-tabs"><button data-tab="next" class="on">次の一団</button><button data-tab="all">みんなの道</button></span><small id="next-boss"></small></h2>
+        <div id="next-list" class="hero-grid"></div>
         <p class="hint" id="next-hint"></p>
       </section>
       <section class="card" id="card-stance">
         <h2>作戦 <small>変えるまで続く</small></h2>
         <div id="stance-list" class="cmd-row"></div>
         <p class="hint" id="stance-text"></p>
-        <div id="shout-row"></div>
       </section>
       <section class="card" id="card-tile">
         <h2 id="tile-title">くわしく</h2>
         <div id="tile-info"></div>
       </section>
       <section class="card" id="card-hand">
-        <h2>手持ち <small id="hand-cap"></small></h2>
-        <div id="merge-list"></div>
+        <h2>手持ち <small id="hand-cap"></small><span id="merge-list"></span></h2>
         <div id="hand-list" class="hand-grid"></div>
       </section>
     </aside>

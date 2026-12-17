@@ -1,4 +1,4 @@
-// 心臓部：1刻みの計算。勇者の動きと驚きは運なしなので、まとめて計算しても見ていた時と同じになる。
+// 心臓部：1刻みの計算。冒険者の動きと驚きは運なしなので、まとめて計算しても見ていた時と同じになる。
 // 運は召喚だけ（種つきの乱数。種は記録に入る）。画面に関わる物（DOM・時計）はここに入れない。
 // テスト・ボット・画面が同じ関数を使う。
 import {
@@ -289,7 +289,7 @@ export function summary(s, before, awayMs, countedMs) {
   };
 }
 
-// ---- 一団と勇者 ----
+// ---- 一団と冒険者 ----
 
 const partyOf = (s, h) => s.parties.find((p) => p.no === h.party);
 
@@ -329,7 +329,7 @@ function go(h, from, to, mode, dur) {
   h.from = from; h.to = to; h.mode = mode; h.t = 0; h.dur = dur;
 }
 
-// いま勇者がいるマス（歩く途中は、半分を過ぎたら次のマス）
+// いま冒険者がいるマス（歩く途中は、半分を過ぎたら次のマス）
 export function heroCell(h) {
   if (h.mode !== 'walk') return -1;
   return h.t * 2 < h.dur ? h.from : h.to;
@@ -507,7 +507,7 @@ function surprise(s, h, fx) {
   }
 }
 
-// 驚きで入る魔力は、勇者の残りの元気まで（大きな数は見せるが、魔力は勇者の元気で決まる）
+// 驚きで入る魔力は、冒険者の残りの元気まで（大きな数は見せるが、魔力は冒険者の元気で決まる）
 function hurt(s, h, amount, fx, e) {
   gain(s, h, Math.min(amount, Math.max(0, h.hp)));
   h.hp -= amount;
@@ -657,7 +657,7 @@ export function expand(s, w2, h2) {
   return true;
 }
 
-// ---- 組む（タブの操作）。組み直しは中の勇者にもすぐ効く ----
+// ---- 組む（タブの操作）。組み直しは中の冒険者にもすぐ効く ----
 
 const busy = (s, c) => s.heroes.some((h) => h.from === c || h.to === c);
 
@@ -850,7 +850,7 @@ export function gacha(s, how) {
   return out;
 }
 
-// ---- 見込み（同じ計算で、勇者1人がいまの組み方を通る） ----
+// ---- 見込み（同じ計算で、冒険者1人がいまの組み方を通る） ----
 
 export function traceHero(s, type, { rule = null, hp = 1e9, boss = false } = {}) {
   const t = {

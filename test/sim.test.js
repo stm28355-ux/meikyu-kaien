@@ -60,7 +60,7 @@ test('まとめて計算しても、1秒ずつ・1刻みずつと同じ', () => 
   for (let t = T0; t < T0 + 40 * MIN; t += 1000) S.advance(b, t + 1000);
   for (let t = T0; t < T0 + 40 * MIN; t += 100) S.advance(c, t + 100);
   assert.ok(a.stats.parties > 20, `一団が来ている (${a.stats.parties})`);
-  assert.ok(a.stats.dizzy > 0, '目を回した勇者がいる');
+  assert.ok(a.stats.dizzy > 0, '目を回した冒険者がいる');
   assert.deepEqual(clone(a), clone(b));
   assert.deepEqual(clone(a), clone(c));
 });
@@ -99,7 +99,7 @@ test('顔ぶれは番号で決まり、10組ごとに大物。人数は評判で
   assert.ok(S.lineup(0, 5)[0].hp > S.lineup(0, 1)[0].hp);
 });
 
-test('どの組み方でも、勇者は必ず帰る（行き止まり・はまる・戻る）', () => {
+test('どの組み方でも、冒険者は必ず帰る（行き止まり・はまる・戻る）', () => {
   const layouts = [
     busyGame(),
     maze([LINE, [[1, 6], [8, 6], [8, 9]], [[1, 3], [5, 3]]], [['pit', 8, 9], ['spin', 5, 3], ['spin', 1, 5], ['slime', 2, 4], ['jackbox', 3, 0]]),
@@ -112,7 +112,7 @@ test('どの組み方でも、勇者は必ず帰る（行き止まり・はま�
     assert.ok(s.stats.heroes > 50);
     s.meter = -1e12; // もう来ない
     S.advance(s, s.clockMs + 20 * MIN);
-    assert.equal(s.heroes.length, 0, '中に残っている勇者がいない');
+    assert.equal(s.heroes.length, 0, '中に残っている冒険者がいない');
     assert.equal(s.parties.length, 0);
   }
 });
@@ -163,7 +163,7 @@ test('好物の状態なら2倍、苦手のなかまなら2倍、続けて驚く
   void COMBO_GAP;
 });
 
-test('掘るのは床のとなりだけ。埋めると1枚分戻る。入口・魔王の部屋・ひと続きでなくなる所・勇者がいる所は埋めない', () => {
+test('掘るのは床のとなりだけ。埋めると1枚分戻る。入口・魔王の部屋・ひと続きでなくなる所・冒険者がいる所は埋めない', () => {
   const s = S.newGame(T0);
   s.magic = 1000;
   assert.ok(!S.canDig(s, S.cellAt(s, 5, 11)), '床から離れた岩は掘れない');
@@ -254,10 +254,10 @@ test('評判で広がる：床と魔物はそのまま、入口と魔王の部�
   assert.ok(S.distToThrone(s)[S.entryCell(s)] > 0, '入口から魔王の部屋へ行ける');
   s.meter = -1e12;
   S.advance(s, s.clockMs + 20 * MIN);
-  assert.equal(s.heroes.length, 0, '広がった後も勇者は帰る');
+  assert.equal(s.heroes.length, 0, '広がった後も冒険者は帰る');
 });
 
-test('魔王の一声：たまったら、中の勇者みんなが驚く', () => {
+test('魔王の一声：たまったら、中の冒険者みんなが驚く', () => {
   const s = S.newGame(T0);
   S.startAd(s, T0, 25);
   S.advance(s, T0 + 30_000);
@@ -297,7 +297,7 @@ test('閉じていた間のまとめは、閉じている速さで進めたの�
   assert.deepEqual(clone(a), clone(b));
 });
 
-test('見込みは、本当に歩いた勇者と同じ', () => {
+test('見込みは、本当に歩いた冒険者と同じ', () => {
   const s = busyGame();
   const first = S.lineup(0, s.rank)[0];
   const tr = S.traceHero(s, first.type, { hp: first.hp });
@@ -308,7 +308,7 @@ test('見込みは、本当に歩いた勇者と同じ', () => {
   assert.equal(fx.some((e) => e.id === 0 && e.kind === 'dizzy'), tr.end === 'dizzy');
 });
 
-test('中身の数：魔物42（踏ませる魔物12・大物の当たり6）・勇者8・作戦5・節目は評判の数', () => {
+test('中身の数：魔物42（踏ませる魔物12・大物の当たり6）・冒険者8・作戦5・節目は評判の数', () => {
   const ids = Object.keys(MONSTERS);
   assert.equal(ids.length, DEX_SIZE);
   assert.equal(ids.filter((k) => MONSTERS[k].reach === 'step').length, 12);
@@ -317,7 +317,7 @@ test('中身の数：魔物42（踏ませる魔物12・大物の当たり6）・
   assert.equal(Object.keys(STANCES).length, 5);
   assert.equal(CHAPTERS.length, RANK_MAX);
   for (const k of ids) assert.ok(MONSTERS[k].tier >= 1 && MONSTERS[k].tier < RANK_MAX, `${k} は評判${RANK_MAX - 1}までに開く`);
-  // 評判8では8種類の勇者が来る
+  // 評判8では8種類の冒険者が来る
   const seen = new Set();
   for (let no = 0; no < 40; no++) for (const m of S.lineup(no, 8)) seen.add(m.type);
   assert.equal(seen.size, 8);
@@ -389,7 +389,7 @@ test('あまりを食べさせると、レベルが上がる（★1で1、★2�
   assert.deepEqual(s.inv, [{ k: 'bat', r: 1 }]);
 });
 
-test('評判8の勇者（8種類）も、どの組み方でも必ず帰る', () => {
+test('評判8の冒険者（8種類）も、どの組み方でも必ず帰る', () => {
   const layouts = [
     maze([LINE, [[1, 6], [8, 6], [8, 9]], [[1, 3], [5, 3]], [[1, 11], [14, 11], [14, 0]]], [['pit', 8, 9], ['spin', 5, 3], ['spin', 1, 5], ['slime', 2, 4], ['jackbox', 3, 0], ['imp', 2, 6], ['shroom', 0, 9]]),
     maze([[[1, 11], [1, 9], [12, 9], [12, 7], [2, 7], [2, 5], [12, 5], [12, 3], [2, 3], [2, 1], [14, 1], [14, 0]]],
@@ -404,7 +404,7 @@ test('評判8の勇者（8種類）も、どの組み方でも必ず帰る', () 
     assert.ok(s.stats.heroes > 50);
     s.meter = -1e12;
     S.advance(s, s.clockMs + 20 * MIN);
-    assert.equal(s.heroes.length, 0, '中に残っている勇者がいない');
+    assert.equal(s.heroes.length, 0, '中に残っている冒険者がいない');
   }
   void HERO_IDS;
 });

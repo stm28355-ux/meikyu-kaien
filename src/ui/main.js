@@ -37,7 +37,8 @@ const app = {
   hover: -1,
   hoverDrop: -1,
   paint: null,     // マップをなぞる：{ mode: 'dig'|'fill'|'move', from, moved }
-  routeIdx: -1,
+  routeKey: '',    // 道を出している冒険者 'next:3' か 'all:knight'
+  heroTab: 'next', // 冒険者の欄：次の一団 'next'・みんなの道 'all'
   settings: loadSettings(),
   lastSave: 0,
   lastSide: '',
@@ -83,14 +84,14 @@ const app = {
         toast(`大物を追い返した！${nk ? `（次の当たりは評判${MONSTERS[nk].tier}から）` : ''}`);
       } else if (e.kind === 'rank') {
         play('rank');
-        toast(`評判が <b>${e.rank}</b> に上がりました！ 勇者が増え、召喚に新しい魔物が出ます${e.grew ? '。迷宮が広がりました' : ''}（札+1）`);
+        toast(`評判が <b>${e.rank}</b> に上がりました！ 冒険者が増え、召喚に新しい魔物が出ます${e.grew ? '。迷宮が広がりました' : ''}（札+1）`);
         refreshSide(true);
         setTimeout(maybeStory, 1200);
       } else if (e.kind === 'drop') play('drop');
       else if (e.kind === 'shout') play('shout');
     }
     // 古いお知らせは捨てる（大きな知らせは長めに残す）
-    const keepFrom = this.s.tick - 34;
+    const keepFrom = this.s.tick - 62;
     let w = 0;
     for (const e of fx) if (e.t >= keepFrom) fx[w++] = e;
     fx.length = w;
@@ -259,14 +260,14 @@ function overlay() {
   return o;
 }
 
-// ---- 見込み（次の一団の勇者が、いまの組み方を通ると） ----
+// ---- 見込み（次の一団の冒険者が、いまの組み方を通ると） ----
 
 let fcKey = '';
 let fcRows = [];
 function forecast() {
   const s = app.s;
   const next = S.nextLineup(s);
-  const key = [s.ver, s.rank, s.stance, s.bossCount, s.partyNo % 80].join('|');
+  const key = [s.ver, s.rank, s.stance, s.partyNo].join('|');
   if (key === fcKey) return fcRows;
   fcKey = key;
   const rows = [];
@@ -285,9 +286,30 @@ function forecast() {
   return rows;
 }
 
+// みんなの道：来るようになった冒険者が、ひとりでいまの組み方を通ったとき
+let faKey = '';
+let faRows = [];
+function forecastAll() {
+  const s = app.s;
+  const key = [s.ver, s.rank, s.stance].join('|');
+  if (key === faKey) return faRows;
+  faKey = key;
+  faRows = S.heroTypes(s.rank).map((type) => {
+    const route = HEROES[type].route;
+    const rule = route === 'follow' ? 'straight' : route;
+    const tr = S.traceHero(s, type, { rule });
+    return { id: type, type, boss: false, rule: route, hp: S.heroHp(type, s.rank), n: 1, total: tr.total, cells: tr.cells };
+  });
+  return faRows;
+}
+
+function routeRow() {
+  if (!app.routeKey) return null;
+  const [tab, id] = app.routeKey.split(':');
+  return tab === 'next' ? forecast()[Number(id)] : forecastAll().find((r) => r.type === id);
+}
 function routeCells() {
-  if (app.routeIdx < 0) return null;
-  const r = forecast()[app.routeIdx];
+  const r = routeRow();
   return r ? [S.entryCell(app.s), ...r.cells] : null;
 }
 
@@ -363,6 +385,10 @@ function initTab() {
   $('btn-dex').addEventListener('click', () => showDex());
   $('btn-settings').addEventListener('click', showSettings);
   $('fame').addEventListener('click', () => showRoad());
+  $('hero-tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    app.heroTab = b.dataset.tab; app.routeKey = ''; app.dirty = true; play('click'); refreshSide(true);
+  });
   $('goal').addEventListener('click', () => showRoad());
   $('btn-glossary').addEventListener('click', () => {
     showDialog(`<h2>用語集</h2><dl class="gloss">${GLOSSARY.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`);
@@ -370,7 +396,7 @@ function initTab() {
   });
   initHandDrag();
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { app.sel = -1; app.selInv = null; app.routeIdx = -1; app.dirty = true; refreshSide(true); mapHint(); }
+    if (e.key === 'Escape') { app.sel = -1; app.selInv = null; app.routeKey = ''; app.dirty = true; refreshSide(true); mapHint(); }
   });
   if (TEST) initTest();
   refreshHud(true);
@@ -398,7 +424,7 @@ function paintAt(c, first) {
 }
 const FILL_WHY = {
   gate: '入口と魔王の部屋の前は埋められません',
-  hero: '勇者が立っている所は、いまは埋められません',
+  hero: '冒険者が立っている所は、いまは埋められません',
   split: '床がひと続きでなくなるので、ここは埋められません（道の先から埋めます）',
   floor: '',
 };
@@ -442,7 +468,7 @@ function mapHint() {
   else if (s.mons[c]) t = `押す：${MONSTERS[s.mons[c].k].name}を見る　ドラッグ：動かす　右クリック：手持ちへ戻す`;
   else if (s.floor[c]) {
     const why = S.fillBlock(s, c);
-    t = why ? `床　<em>${why === 'gate' ? '入口・魔王の部屋の前' : why === 'hero' ? '勇者がいる' : 'ここを埋めると道が切れる'}</em>` : `右クリック：埋める（${ico}${S.fillRefund(s)} 戻る）`;
+    t = why ? `床　<em>${why === 'gate' ? '入口・魔王の部屋の前' : why === 'hero' ? '冒険者がいる' : 'ここを埋めると道が切れる'}</em>` : `右クリック：埋める（${ico}${S.fillRefund(s)} 戻る）`;
   } else if (S.canDig(s, c)) t = `押す・なぞる：床を敷く（${ico}${S.nextDigCost(s)}）`;
   else t = '岩　床のとなりだけ敷けます';
   el.innerHTML = t;
@@ -523,7 +549,7 @@ function refreshHud(force = false) {
   const lo = FAME_STEPS[s.rank - 1], hi = FAME_STEPS[s.rank];
   $('rank').textContent = `評判 ${s.rank}`;
   $('fame-bar').style.width = hi ? `${Math.min(100, ((s.fame - lo) / (hi - lo)) * 100)}%` : '100%';
-  $('fame').title = hi ? `評判：目を回して帰った勇者で上がる（次まで ${hi - s.fame}）` : '評判：いちばん上';
+  $('fame').title = hi ? `評判：目を回して帰った冒険者で上がる（次まで ${hi - s.fame}）` : '評判：いちばん上';
   const total = s.ad.len * 60000 || 1;
   const frac = s.ad.done ? 0 : left / total;
   const ring = $('ring');
@@ -533,11 +559,11 @@ function refreshHud(force = false) {
   ring.classList.toggle('on', !s.ad.done);
   if (s.ad.done) {
     $('ad-left').textContent = app.adEndGlow ? '宣伝が終わりました' : '宣伝していない';
-    $('ad-rate').textContent = '勇者はゆっくり来る';
+    $('ad-rate').textContent = '冒険者はゆっくり来る';
   } else {
     const sec = Math.ceil(left / 1000);
     $('ad-left').textContent = `残り ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
-    $('ad-rate').textContent = '勇者がたくさん来る';
+    $('ad-rate').textContent = '冒険者がたくさん来る';
   }
   for (const b of $('ad-len').querySelectorAll('button')) b.classList.toggle('on', Number(b.dataset.min) === s.adLen);
   $('ad-start').textContent = s.ad.done ? `宣伝する（${s.adLen}分）` : `やり直す（${s.adLen}分）`;
@@ -593,27 +619,32 @@ function refreshSide(force = false) {
   const s = app.s;
   if (!s) return;
 
-  // 次の一団と見込み
-  const rows = forecast();
-  part('next', [fcKey, app.routeIdx, S.partiesToBoss(s.partyNo)].join('|'), force, () => {
+  // 冒険者：次の一団と見込み・みんなの道
+  const tab = app.heroTab;
+  const rows = tab === 'next' ? forecast() : forecastAll();
+  part('next', [tab, tab === 'next' ? fcKey : faKey, app.routeKey, S.partiesToBoss(s.partyNo)].join('|'), force, () => {
+    for (const b of $('hero-tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === tab);
     $('next-list').innerHTML = rows.map((r, i) => {
       const H = HEROES[r.type];
       const ok = r.total >= r.hp;
       const pct = Math.min(100, Math.round((r.total / r.hp) * 100));
-      return `<button class="hero-row ${app.routeIdx === i ? 'on' : ''}" data-i="${i}" title="押すと、この勇者の通る道を出す。${H.name}：${ROUTES[r.rule]}">
-        ${heroImg(r.type, r.boss)}
-        <span class="hero-name">${r.boss ? '<b class="boss-tag">大物</b>' : ''}${H.name}${r.n > 1 ? `<small>×${r.n}</small>` : ''}</span>
-        <span class="fc ${ok ? 'ok' : ''}"><span class="fc-bar"><i style="width:${pct}%"></i></span><em>${app.fmt(Math.min(r.total, 99999))} / 元気 ${app.fmt(r.hp)}</em></span>
-        <span class="fc-end" title="${ok ? '目を回して帰る見込み' : '魔王の部屋まで来る見込み'}">${ok ? '<i class="ico-dizzy"></i>' : '<i class="ico-throne"></i>'}</span>
+      const key = tab === 'next' ? `next:${i}` : `all:${r.type}`;
+      return `<button class="hchip ${ok ? 'ok' : ''} ${r.boss ? 'boss' : ''} ${app.routeKey === key ? 'on' : ''}" data-key="${key}" title="${r.boss ? '大物の' : ''}${H.name}：${ROUTES[r.rule]}。押すと通る道を出す">
+        <span class="hchip-img">${heroImg(r.type, r.boss)}${r.n > 1 ? `<small>×${r.n}</small>` : ''}</span>
+        <span class="fc"><span class="fc-bar"><i style="width:${pct}%"></i></span><em>${app.fmt(Math.min(r.total, 9999999))}<small>/${app.fmt(r.hp)}</small></em></span>
+        <span class="fc-end">${ok ? '<i class="ico-dizzy"></i>' : '<i class="ico-throne"></i>'}</span>
       </button>`;
     }).join('');
-    for (const b of $('next-list').querySelectorAll('.hero-row')) {
-      b.addEventListener('click', () => { const i = Number(b.dataset.i); app.routeIdx = app.routeIdx === i ? -1 : i; app.dirty = true; refreshSide(true); });
+    for (const b of $('next-list').querySelectorAll('.hchip')) {
+      b.addEventListener('click', () => { app.routeKey = app.routeKey === b.dataset.key ? '' : b.dataset.key; app.dirty = true; refreshSide(true); });
     }
     const tb = S.partiesToBoss(s.partyNo);
     $('next-boss').innerHTML = tb === 0 ? '<b class="boss-now">次は大物！</b>' : `大物まで ${tb} 組`;
-    $('next-hint').innerHTML = app.routeIdx >= 0 && rows[app.routeIdx] ? `${HEROES[rows[app.routeIdx].type].name}：${ROUTES[rows[app.routeIdx].rule]}`
-      : '数字は、いまの組み方で驚く見込み。元気を超えると目を回して帰る。';
+    const rr = routeRow();
+    const imm = (r) => HEROES[r.type].immune.length ? `（${HEROES[r.type].immune.map((x) => STATUS[x].not).join('・')}）` : '';
+    $('next-hint').innerHTML = rr ? `<b>${rr.boss ? '大物の' : ''}${HEROES[rr.type].name}</b>：${ROUTES[rr.rule]}${imm(rr)}`
+      : tab === 'next' ? '数字は、いまの組み方で驚く見込み／元気。押すと通る道が出る。'
+        : `評判${s.rank}の冒険者がひとりで通ったとき。押すと通る道が出る。`;
   });
 
   // 目標（マップの左上）
@@ -634,7 +665,7 @@ function refreshSide(force = false) {
   const sb = $('shout-row').querySelector('button');
   sb.classList.toggle('ready', ready);
   sb.disabled = !ready;
-  sb.querySelector('small').textContent = ready ? '押すと、中の勇者みんなが驚く' : '驚かせるほどたまる';
+  sb.querySelector('small').textContent = ready ? '押すと、中の冒険者みんなが驚く' : '驚かせるほどたまる';
   sb.querySelector('.shout-bar i').style.width = `${Math.round((s.shout / SHOUT_FULL) * 100)}%`;
 
   // くわしく（手持ちに乗せた魔物 → 選んだ手持ち → 選んだマス の順に出す）
@@ -684,7 +715,7 @@ function refreshSide(force = false) {
     }
     let nm = 0;
     for (const k of MONSTER_IDS) for (let r = 1; r < MAX_RANK; r++) if (S.canMerge(s, k, r)) nm++;
-    $('merge-list').innerHTML = nm ? `<button class="btn merge" id="merge-all">★を上げられる魔物を全部重ねる（${nm}）</button>` : '';
+    $('merge-list').innerHTML = nm ? `<button class="btn merge" id="merge-all" title="★を上げられる魔物を全部重ねる">★↑ 全部重ねる（${nm}）</button>` : '';
     $('merge-all')?.addEventListener('click', () => {
       app.act((st) => { let any = false; for (let r = 1; r < MAX_RANK; r++) for (const k of MONSTER_IDS) while (S.canMerge(st, k, r)) { S.merge(st, k, r); any = true; } return any; });
       play('level'); toast('★を上げました');
@@ -712,7 +743,7 @@ function monDetail(s, k, r = 1) {
       <p class="mon-stat"><i class="ico-pow"></i>1回 <b>${amount}</b>　<small>${(M.every / 10).toFixed(1)}秒ごと</small></p>
     </div>${reachMini(M.reach)}</div>
     ${M.cheer ? `<p class="mon-line cheer"><i class="ico-note"></i>おうえん：届く所の仲間の驚き <b>+${M.cheer}%</b></p>` : ''}
-    ${M.applies || M.likes.length ? `<p class="mon-line">${M.applies ? `付ける ${statusTag(M.applies)}` : ''}${M.likes.length ? `${M.applies ? '　' : ''}好物 ${M.likes.map(statusTag).join('')}<small>の勇者に2倍</small>` : ''}</p>` : ''}
+    ${M.applies || M.likes.length ? `<p class="mon-line">${M.applies ? `付ける ${statusTag(M.applies)}` : ''}${M.likes.length ? `${M.applies ? '　' : ''}好物 ${M.likes.map(statusTag).join('')}<small>の冒険者に2倍</small>` : ''}</p>` : ''}
     ${weakBy || toughBy ? `<p class="mon-line who">${weakBy ? `苦手 ${weakBy}` : ''}${toughBy ? `　平気 ${toughBy}` : ''}</p>` : ''}`;
 }
 
@@ -772,7 +803,7 @@ function tileHtml(s, c) {
     const why = S.fillBlock(s, c);
     return {
       title: where || '床',
-      html: `<p class="hint">(${x + 1}, ${y + 1}) 勇者が歩く床。魔物も置けます。</p>${why ? `<p class="hint">${why === 'gate' ? '入口と魔王の部屋の前は埋められません。' : why === 'hero' ? '勇者が立っている間は埋められません。' : 'ここを埋めると床がひと続きでなくなります。'}</p>`
+      html: `<p class="hint">(${x + 1}, ${y + 1}) 冒険者が歩く床。魔物も置けます。</p>${why ? `<p class="hint">${why === 'gate' ? '入口と魔王の部屋の前は埋められません。' : why === 'hero' ? '冒険者が立っている間は埋められません。' : 'ここを埋めると床がひと続きでなくなります。'}</p>`
         : `<button class="btn" data-act="fill">埋める（${ico}${S.fillRefund(s)} 戻る）</button>`}`,
     };
   }
@@ -853,7 +884,7 @@ function getsHtml(s, r, { small = false } = {}) {
   const parts = [];
   if (u.mons.length) parts.push(`<span class="gets-mons" title="召喚に出る魔物 ${u.mons.length}">${u.mons.map(mon).join('')}</span>`);
   if (u.boss.length) parts.push(`<span class="gets-boss" title="大物を追い返すと仲間になる">${u.boss.map(mon).join('')}${small ? '' : '<small>大物の当たり</small>'}</span>`);
-  if (u.heroes.length && r > 1) parts.push(`<span class="gets-heroes" title="新しい勇者">${u.heroes.map((h) => heroImg(h)).join('')}<small>${u.heroes.map((h) => HEROES[h].name).join('・')}</small></span>`);
+  if (u.heroes.length && r > 1) parts.push(`<span class="gets-heroes" title="新しい冒険者">${u.heroes.map((h) => heroImg(h)).join('')}<small>${u.heroes.map((h) => HEROES[h].name).join('・')}</small></span>`);
   if (small) return parts.join('');
   if (u.stances.length && r > 1) parts.push(...u.stances.map((id) => `<span class="tag stance"><i class="ico-stance-${id}"></i>作戦「${STANCES[id].name}」</span>`));
   if (u.size && r > 1) parts.push(`<span class="tag grow">迷宮が ${u.size[1]}×${u.size[2]} に広がる</span>`);
@@ -874,7 +905,7 @@ function goalHtml(s) {
   const lo = FAME_STEPS[s.rank - 1], hi = FAME_STEPS[s.rank];
   const left = hi - s.fame;
   el.innerHTML = `<span class="goal-k">次の節目</span>
-    <span class="goal-main"><b>評判${r}「${CHAPTERS[r - 1].title}」</b><span class="goal-bar"><i style="width:${Math.min(100, ((s.fame - lo) / (hi - lo)) * 100)}%"></i></span><small>目を回して帰る勇者 あと <em>${app.fmt(left)}</em> 人</small></span>
+    <span class="goal-main"><b>評判${r}「${CHAPTERS[r - 1].title}」</b><span class="goal-bar"><i style="width:${Math.min(100, ((s.fame - lo) / (hi - lo)) * 100)}%"></i></span><small>目を回して帰る冒険者 あと <em>${app.fmt(left)}</em> 人</small></span>
     <span class="goal-gets">${getsHtml(s, r, { small: true })}</span>`;
 }
 
@@ -887,7 +918,7 @@ function showRoad() {
     return `<div class="road-row ${st}">
       <span class="road-no">${r}</span>
       <div class="road-body">
-        <p class="road-h"><b>${ch.title}</b> <small>${r === 1 ? 'はじまり' : `目を回して帰った勇者 ${app.fmt(need)}`}${st === 'now' ? `（あと ${app.fmt(need - s.fame)}）` : ''}</small>${r === RANK_MAX ? '<span class="tag fin">完成</span>' : ''}</p>
+        <p class="road-h"><b>${ch.title}</b> <small>${r === 1 ? 'はじまり' : `目を回して帰った冒険者 ${app.fmt(need)}`}${st === 'now' ? `（あと ${app.fmt(need - s.fame)}）` : ''}</small>${r === RANK_MAX ? '<span class="tag fin">完成</span>' : ''}</p>
         <div class="road-gets">${getsHtml(s, r)}</div>
       </div>
       ${st === 'done' ? `<button class="btn small" data-replay="${r}">場面</button>` : st === 'now' ? '<span class="road-next">次</span>' : ''}
@@ -952,7 +983,7 @@ function showComplete() {
   showDialog(`<h2>三つ星迷宮、完成！</h2>
     <p>新米魔王さまの迷宮は、一人前のアトラクションになりました。</p>
     <ul class="away">
-      <li>目を回して帰った勇者 <b>${app.fmt(st.dizzy)}</b> 人</li>
+      <li>目を回して帰った冒険者 <b>${app.fmt(st.dizzy)}</b> 人</li>
       <li>追い返した大物 <b>${app.fmt(st.bosses)}</b></li>
       <li>いちばん長い連鎖 <b>${app.fmt(st.maxCombo)}</b></li>
       <li>図鑑 <b>${Object.keys(app.s.dex).length}</b> / ${DEX_SIZE}</li>
@@ -1025,15 +1056,15 @@ function showAway(sum) {
   const capped = sum.awayMs > sum.countedMs;
   const b = sum.bag;
   showDialog(`<h2>おかえりなさい</h2>
-    <p>${sum.open ? '止まっていた' : '留守の'}間（${dur(sum.awayMs)}）に、勇者の一団が <b>${app.fmt(sum.parties)}</b> 組来ました。</p>
+    <p>${sum.open ? '止まっていた' : '留守の'}間（${dur(sum.awayMs)}）に、冒険者の一団が <b>${app.fmt(sum.parties)}</b> 組来ました。</p>
     <ul class="away">
-      <li>目を回して帰った勇者 <b>${app.fmt(sum.dizzy)}</b> 人</li>
+      <li>目を回して帰った冒険者 <b>${app.fmt(sum.dizzy)}</b> 人</li>
       <li>たまった魔力 <span class="ico-magic"></span><b>+${app.fmt(sum.magic + (b?.magic || 0))}</b></li>
       ${b ? `<li>落とし物 <b>${b.n}</b> 個${b.tickets ? `（召喚の札 <b>${b.tickets}</b> 枚）` : ''}</li>` : ''}
       ${sum.bosses ? `<li>追い返した大物 <b>${sum.bosses}</b></li>` : ''}
       ${sum.ranks ? `<li>評判が <b>${sum.ranks}</b> 上がった</li>` : ''}
     </ul>
-    ${capped ? '<p class="hint">12時間を超えた分は、勇者が来ません。</p>' : ''}`);
+    ${capped ? '<p class="hint">12時間を超えた分は、冒険者が来ません。</p>' : ''}`);
 }
 
 function showWelcome() {
@@ -1043,13 +1074,13 @@ function showWelcome() {
 
 function showHowto() {
   showDialog(`<h2>新米魔王さま、ようこそ</h2>
-    <p>勇者を驚かせて、目を回して帰ってもらうダンジョンです。驚きが魔力になります。</p>
+    <p>冒険者を驚かせて、目を回して帰ってもらうダンジョンです。驚きが魔力になります。</p>
     <ol class="howto">
       <li>岩をなぞって床を敷き、道を曲げて長くします。</li>
       <li>魔物を道のそばに置きます。届く所を通る間、何度も驚かせます。</li>
       <li>「召喚」で魔物を呼びます。<b>札が${START_TICKETS}枚</b>あります。</li>
       <li>左上の「次の節目」が目標です。押すと道のりが出ます。</li>
-      <li>「宣伝する」で勇者がたくさん来る区切りを始め、「小窓で見る」で右下に小窓を出して仕事へ。</li>
+      <li>「宣伝する」で冒険者がたくさん来る区切りを始め、「小窓で見る」で右下に小窓を出して仕事へ。</li>
     </ol>
     <p class="hint">${pipSupported ? '小窓では、魔王の一声と落とし物を押せます。このタブを閉じると小窓も閉じます。' : 'このブラウザでは小窓が使えません。Chrome か Edge なら右下の小窓で眺められます。'}</p>`, [{ label: 'はじめる', primary: true }]);
 }

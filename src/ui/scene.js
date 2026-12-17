@@ -22,6 +22,44 @@ function hash(n) { n = (n ^ 61) ^ (n >>> 16); n = Math.imul(n, 0x27d4eb2d); n ^=
 // ---- 動かない物（床・壁・門・魔王の部屋）は組み直すまで使い回す ----
 let bgKey = '';
 let bgCanvas = null;
+let outerKey = '';
+let outerCanvas = null;
+
+// マップの外：大きな石組みと、マップを囲む石の枠（大きさが変わるまで使い回す）
+function drawOuter(lw, lh, ox, oy, md) {
+  const cv = document.createElement('canvas');
+  cv.width = lw; cv.height = lh;
+  const g = cv.getContext('2d');
+  g.fillStyle = C.rockDark; g.fillRect(0, 0, lw, lh);
+  for (let y = 0, row = 0; y < lh; y += 10, row++) {
+    for (let x = -((row % 2) * 12); x < lw; x += 24) {
+      const v = hash(x * 31 + y * 17 + 5);
+      g.fillStyle = v % 5 ? '#1e1729' : '#221a2e';
+      g.fillRect(x + 1, y + 1, 22, 8);
+      g.fillStyle = '#251d33'; g.fillRect(x + 1, y + 1, 22, 1);
+    }
+  }
+  // 端は暗く
+  const grd = g.createRadialGradient(lw / 2, lh / 2, Math.min(lw, lh) * 0.3, lw / 2, lh / 2, Math.max(lw, lh) * 0.75);
+  grd.addColorStop(0, 'rgba(10,7,16,0)'); grd.addColorStop(1, 'rgba(10,7,16,0.7)');
+  g.fillStyle = grd; g.fillRect(0, 0, lw, lh);
+  // 石の枠
+  const x0 = ox - 4, y0 = oy - 4, w = md.w + 8, h = md.h + 8;
+  g.fillStyle = '#0e0a14'; g.fillRect(x0 - 1, y0 - 1, w + 2, h + 2);
+  g.fillStyle = '#4a3c66'; g.fillRect(x0, y0, w, h);
+  g.fillStyle = '#6a5a8a'; g.fillRect(x0, y0, w, 1); g.fillRect(x0, y0, 1, h);
+  g.fillStyle = '#2e2442'; g.fillRect(x0, y0 + h - 1, w, 1); g.fillRect(x0 + w - 1, y0, 1, h);
+  for (let x = x0 + 8; x < x0 + w - 4; x += 12) { g.fillStyle = '#3a2e52'; g.fillRect(x, y0 + 1, 1, 3); g.fillRect(x + 6, y0 + h - 4, 1, 3); }
+  for (let y = y0 + 8; y < y0 + h - 4; y += 12) { g.fillStyle = '#3a2e52'; g.fillRect(x0 + 1, y, 3, 1); g.fillRect(x0 + w - 4, y + 6, 3, 1); }
+  g.fillStyle = '#0e0a14'; g.fillRect(ox - 1, oy - 1, md.w + 2, md.h + 2);
+  // 角の金のびょう
+  for (const [cx, cy] of [[x0 + 1, y0 + 1], [x0 + w - 4, y0 + 1], [x0 + 1, y0 + h - 4], [x0 + w - 4, y0 + h - 4]]) {
+    g.fillStyle = '#8a6a20'; g.fillRect(cx, cy, 3, 3);
+    g.fillStyle = C.gold; g.fillRect(cx, cy, 2, 2);
+    g.fillStyle = '#fff2b0'; g.fillRect(cx, cy, 1, 1);
+  }
+  return cv;
+}
 
 function drawBg(s) {
   const md = mapDots(s.w, s.h);
@@ -57,6 +95,37 @@ function drawBg(s) {
       }
     }
   }
+  // 床から離れた岩の飾り（マスの番号で決まる。組み直しても同じ所に出る）
+  for (let y = 0; y < s.h; y++) {
+    for (let x = 0; x < s.w; x++) {
+      if (fl(x, y) || fl(x - 1, y) || fl(x + 1, y) || fl(x, y - 1) || fl(x, y + 1)) continue;
+      const v = hash(x * 92821 + y * 68917 + 7);
+      const px = SIDE + x * T + 3 + (v >> 8) % 6, py = TOP + y * T + 3 + (v >> 12) % 6;
+      const kind = v % 23;
+      if (kind === 0) rockDeco(g, 'crystal', px, py, v);
+      else if (kind === 1) rockDeco(g, 'bones', px, py, v);
+      else if (kind === 2) rockDeco(g, 'shroom', px, py, v);
+      else if (kind === 3 || kind === 4) rockDeco(g, 'crack', px, py, v);
+      else if (kind === 5) rockDeco(g, 'gem', px, py, v);
+    }
+  }
+  // 床のひび・小石（ときどき）
+  for (let y = 0; y < s.h; y++) {
+    for (let x = 0; x < s.w; x++) {
+      if (!fl(x, y)) continue;
+      const v = hash(x * 4001 + y * 7919 + 3);
+      const px = SIDE + x * T, py = TOP + y * T;
+      if (v % 11 === 0) { g.fillStyle = C.floorLo; g.fillRect(px + 4 + (v >> 6) % 6, py + 6, 1, 3); g.fillRect(px + 5 + (v >> 6) % 6, py + 9, 2, 1); }
+      else if (v % 11 === 1) { g.fillStyle = '#8a7fa6'; g.fillRect(px + 3 + (v >> 6) % 9, py + 10 + (v >> 9) % 3, 2, 1); g.fillStyle = C.floorLo; g.fillRect(px + 3 + (v >> 6) % 9, py + 11 + (v >> 9) % 3, 2, 1); }
+    }
+  }
+  // 上の帯：遊園地の三角旗（魔王の部屋の外）
+  const tx0 = s.w - 2;
+  const roomL = SIDE + (tx0 - 2) * T, roomR = roomL + 5 * T;
+  bunting(g, 2, roomL - 2, 4);
+  bunting(g, roomR + 2, md.w - 2, 4);
+  // 上の帯の岩の上にのれん看板「迷宮開園」の代わりに小さな星
+  for (let x = 10; x < roomL - 8; x += 37) { const v = hash(x); g.fillStyle = '#ffe36a'; g.fillRect(x + (v % 7), 16 + (v >> 4) % 10, 1, 1); }
   // 入口の門（下）
   const [ex] = [1];
   const gx = SIDE + ex * T, gy = TOP + s.h * T;
@@ -64,6 +133,21 @@ function drawBg(s) {
   g.fillStyle = '#8a6a4a'; g.fillRect(gx - 3, gy, 3, BOTTOM); g.fillRect(gx + T, gy, 3, BOTTOM);
   g.fillStyle = '#b08a5a'; g.fillRect(gx - 3, gy, 3, 1); g.fillRect(gx + T, gy, 3, 1);
   g.fillStyle = '#ffd23a'; g.fillRect(gx + 2, gy + BOTTOM - 3, T - 4, 1);
+  // 入口のアーチ：柱の上に小旗、門の両側にちょうちん
+  g.fillStyle = '#c8467a'; g.fillRect(gx - 4, gy + 1, 5, 2); g.fillRect(gx + T - 1, gy + 1, 5, 2);
+  for (const lx of [gx - 9, gx + T + 5]) {
+    g.fillStyle = '#5a3a2a'; g.fillRect(lx + 1, gy + 1, 1, 2);
+    g.fillStyle = '#f08a3c'; g.fillRect(lx, gy + 3, 3, 5);
+    g.fillStyle = '#ffe36a'; g.fillRect(lx + 1, gy + 4, 1, 3);
+  }
+  // 入口の看板「ようこそ」：木の板に点で模様
+  const sx = gx + T + 12;
+  if (sx + 22 < md.w) {
+    g.fillStyle = '#5a3a2a'; g.fillRect(sx + 9, gy + 6, 2, BOTTOM - 6);
+    g.fillStyle = '#a0703a'; g.fillRect(sx, gy + 1, 20, 7);
+    g.fillStyle = '#c8945a'; g.fillRect(sx, gy + 1, 20, 1);
+    g.fillStyle = '#ffe36a'; for (let k = 0; k < 4; k++) g.fillRect(sx + 3 + k * 4, gy + 3 + (k % 2), 2, 2);
+  }
   // 魔王の部屋（上の帯、魔王の部屋の前のマスの上）
   const tx = s.w - 2;
   const rx = SIDE + (tx - 2) * T, rw = 5 * T, rpx = SIDE + tx * T;
@@ -73,10 +157,51 @@ function drawBg(s) {
   g.fillStyle = C.carpet; g.fillRect(rpx + 2, 6, T - 4, TOP - 6);
   g.fillStyle = C.carpetHi; g.fillRect(rpx + 2, 6, 1, TOP - 6); g.fillRect(rpx + T - 3, 6, 1, TOP - 6);
   g.fillStyle = '#2a1430'; g.fillRect(rx - 1, 0, 1, TOP); g.fillRect(rx + rw, 0, 1, TOP);
+  // 垂れ幕（左右）
+  for (const bx of [rx + 6, rx + rw - 13]) {
+    g.fillStyle = '#5a2a7a'; g.fillRect(bx, 2, 7, 18); g.fillRect(bx + 1, 20, 2, 2); g.fillRect(bx + 4, 20, 2, 2);
+    g.fillStyle = C.gold; g.fillRect(bx, 2, 7, 1); g.fillRect(bx + 3, 7, 1, 5); g.fillRect(bx + 2, 8, 3, 1);
+    g.fillStyle = '#7a4a9a'; g.fillRect(bx, 3, 1, 17);
+  }
   // 玉座
   g.fillStyle = '#7a3a8a'; g.fillRect(rpx - 2, 2, T + 4, 16);
   g.fillStyle = C.gold; g.fillRect(rpx - 2, 2, T + 4, 2); g.fillRect(rpx - 2, 2, 2, 16); g.fillRect(rpx + T, 2, 2, 16);
   return cv;
+}
+
+// 岩の飾り
+function rockDeco(g, kind, x, y, v) {
+  if (kind === 'crystal') {
+    const c = (v >> 3) & 1 ? ['#5a4a9a', '#8a7ae0', '#c8b8ff'] : ['#2a6a7a', '#4ab0c0', '#a8f0ff'];
+    g.fillStyle = c[0]; g.fillRect(x, y + 3, 2, 4); g.fillRect(x + 5, y + 4, 2, 3);
+    g.fillStyle = c[1]; g.fillRect(x + 2, y, 3, 7);
+    g.fillStyle = c[2]; g.fillRect(x + 3, y + 1, 1, 3);
+  } else if (kind === 'bones') {
+    g.fillStyle = '#8a8090'; g.fillRect(x, y + 4, 7, 1); g.fillRect(x, y + 3, 1, 3); g.fillRect(x + 6, y + 3, 1, 3);
+    g.fillStyle = '#a8a0b0'; g.fillRect(x + 2, y, 3, 3); g.fillStyle = '#2a2140'; g.fillRect(x + 3, y + 1, 1, 1);
+  } else if (kind === 'shroom') {
+    g.fillStyle = '#4a3a5a'; g.fillRect(x + 2, y + 3, 1, 3); g.fillRect(x + 6, y + 4, 1, 2);
+    g.fillStyle = '#5ad0a0'; g.fillRect(x, y + 1, 5, 2); g.fillRect(x + 5, y + 3, 3, 1);
+    g.fillStyle = '#a8ffe0'; g.fillRect(x + 1, y + 1, 1, 1);
+  } else if (kind === 'crack') {
+    g.fillStyle = '#16101e'; g.fillRect(x, y, 1, 3); g.fillRect(x + 1, y + 3, 1, 2); g.fillRect(x + 2, y + 5, 2, 1);
+  } else if (kind === 'gem') {
+    g.fillStyle = '#c8467a'; g.fillRect(x + 1, y, 2, 1); g.fillRect(x, y + 1, 4, 2); g.fillRect(x + 1, y + 3, 2, 1);
+    g.fillStyle = '#ffb0d0'; g.fillRect(x + 1, y + 1, 1, 1);
+  }
+}
+
+// 三角旗の糸（遊園地らしく）
+function bunting(g, x0, x1, y) {
+  if (x1 - x0 < 8) return;
+  const cols = ['#ff6a8a', '#ffd23a', '#5ad0c0', '#b98aff'];
+  for (let x = x0; x < x1; x++) { const sag = Math.round(Math.sin(((x - x0) / Math.max(1, x1 - x0)) * Math.PI) * 3); g.fillStyle = '#8a7a9a'; g.fillRect(x, y + sag, 1, 1); }
+  let i = 0;
+  for (let x = x0 + 3; x + 4 < x1; x += 7, i++) {
+    const sag = Math.round(Math.sin(((x + 2 - x0) / Math.max(1, x1 - x0)) * Math.PI) * 3);
+    g.fillStyle = cols[i % 4];
+    g.fillRect(x, y + sag + 1, 5, 1); g.fillRect(x + 1, y + sag + 2, 3, 1); g.fillRect(x + 2, y + sag + 3, 1, 1);
+  }
 }
 
 function torch(g, x, y, tick) {
@@ -103,7 +228,9 @@ export function render(cv, s, o = {}) {
   const ox = Math.floor((lw - md.w) / 2), oy = Math.floor((lh - md.h) / 2);
   g.setTransform(scale, 0, 0, scale, 0, 0);
   g.imageSmoothingEnabled = false;
-  g.fillStyle = C.rockDark; g.fillRect(0, 0, lw, lh);
+  const okey = `${lw}x${lh}:${ox},${oy}:${md.w}x${md.h}`;
+  if (okey !== outerKey) { outerCanvas = drawOuter(lw, lh, ox, oy, md); outerKey = okey; }
+  g.drawImage(outerCanvas, 0, 0);
   const key = `${s.ver}:${s.w}:${s.h}`;
   if (key !== bgKey) { bgCanvas = drawBg(s); bgKey = key; }
   g.translate(ox, oy);
@@ -158,6 +285,7 @@ export function render(cv, s, o = {}) {
 
   drawLord(g, s, fx, now);
   drawHeroes(g, s, frac);
+  drawParticles(g, s, fx, now, md);
   if (o.sel != null && o.sel >= 0) drawSel(g, s, o.sel, tick);
 
   // 文字は画面の点で描く（くっきり）
@@ -236,6 +364,11 @@ function drawHeroes(g, s, frac) {
       g.save(); g.beginPath(); g.rect(x - 4, y - 8, size + 8, TOP + s.h * T + 6 - (y - 8)); g.clip();
       g.drawImage(heroSprite(h.type, h.boss, frame), x - 1, y - 1);
       g.restore();
+    } else if (h.mode === 'dizzy' && ((s.tick >> 1) & 1)) {
+      // 目を回した：左右に向きを変えてくるくる回る
+      g.save(); g.translate(x - 1 + size + 2, y - 1); g.scale(-1, 1);
+      g.drawImage(heroSprite(h.type, h.boss, 0), 0, 0);
+      g.restore();
     } else g.drawImage(heroSprite(h.type, h.boss, frame), x - 1, y - 1);
     g.globalAlpha = 1;
     if (out) {
@@ -259,6 +392,68 @@ function drawHeroes(g, s, frac) {
       g.fillStyle = '#1c1430'; g.fillRect(bx + k * 3 - 1, by - 5, 4, 4);
       g.fillStyle = STATUS[st].color; g.fillRect(bx + k * 3, by - 4, 2, 2);
       k++;
+    }
+  }
+}
+
+// 粒：目を回すと星が飛び散る・評判で紙吹雪・一声の輪・驚いた所の火花
+const CONFETTI = ['#ff6a8a', '#ffd23a', '#5ad0c0', '#b98aff', '#7af0ff', '#ffffff'];
+function drawParticles(g, s, fx, now, md) {
+  const tx = s.w - 2;
+  let sparks = 0;
+  for (let i = 0; i < 9; i++) {
+    const v = hash(i * 977 + 13);
+    const t = now * (0.08 + (v % 7) / 100) + i * 40;
+    const px = Math.round(((v % md.w) + Math.sin(t * 0.07) * 18 + md.w) % md.w);
+    const py = Math.round(TOP + ((((v >> 8) % (md.h - TOP - BOTTOM)) + Math.cos(t * 0.05) * 12) + md.h) % (md.h - TOP - BOTTOM));
+    g.globalAlpha = 0.35 + 0.35 * Math.sin(t * 0.3);
+    g.fillStyle = i % 3 ? '#c8ffa0' : '#ffe36a';
+    g.fillRect(px, py, 1, 1);
+  }
+  g.globalAlpha = 1;
+  for (const e of fx) {
+    const age = now - e.t;
+    if (age < 0) continue;
+    if (e.kind === 'dizzy' && age < 14 && e.at >= 0) {
+      const [cx, cy] = tileXY(s, e.at);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + (e.id || 0);
+        const sp = 1.1 + (i % 3) * 0.35;
+        const px = cx + 8 + Math.cos(a) * sp * age, py = cy + 4 + Math.sin(a) * sp * age - 4 + age * age * 0.06;
+        g.globalAlpha = Math.max(0, 1 - age / 14);
+        g.fillStyle = i % 2 ? '#ffe36a' : '#ff8fd0';
+        g.fillRect(Math.round(px), Math.round(py), i % 3 ? 1 : 2, i % 3 ? 1 : 2);
+      }
+      g.globalAlpha = 1;
+    } else if (e.kind === 'hit' && age < 3 && e.at >= 0 && sparks < 30) {
+      sparks++;
+      const [cx, cy] = tileXY(s, e.at);
+      const r = 2 + Math.round(age * 1.5);
+      g.fillStyle = e.liked ? '#7af0ff' : e.weak > 100 ? '#ffb347' : '#ffffff';
+      g.fillRect(cx + 8 - r, cy + 2, 1, 1); g.fillRect(cx + 8 + r, cy + 2, 1, 1); g.fillRect(cx + 8, cy + 2 - r, 1, 1);
+    } else if (e.kind === 'rank' && age < 60) {
+      for (let i = 0; i < 48; i++) {
+        const v = hash(i * 7919 + e.rank * 31);
+        const x0 = v % md.w, fall = 0.9 + ((v >> 8) % 10) / 10;
+        const py = -6 + (age - ((v >> 12) % 12)) * fall * 2.2;
+        if (py < -4 || py > md.h) continue;
+        const px = x0 + Math.round(Math.sin((age + i) * 0.3) * 3);
+        g.globalAlpha = Math.min(1, (60 - age) / 12);
+        g.fillStyle = CONFETTI[i % CONFETTI.length];
+        g.fillRect(px, Math.round(py), (i % 3) + 1, i % 2 ? 2 : 1);
+      }
+      g.globalAlpha = 1;
+    } else if (e.kind === 'shout' && age < 16) {
+      const cx = SIDE + tx * T + T / 2, cy = 18;
+      const r = age * 9;
+      g.globalAlpha = Math.max(0, 1 - age / 16);
+      g.fillStyle = age < 8 ? '#ff8fd0' : '#b98aff';
+      const n = Math.max(24, Math.round(r * 1.2));
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        g.fillRect(Math.round(cx + Math.cos(a) * r), Math.round(cy + Math.sin(a) * r), 2, 2);
+      }
+      g.globalAlpha = 1;
     }
   }
 }
@@ -321,11 +516,27 @@ function drawFx(g, s, fx, now, ox, oy, scale, small) {
     if (e.kind === 'shout') { text = 'わっ！！'; color = '#ff8fd0'; life = 18; }
     if (e.kind === 'party' && e.boss) { text = '大物が来た！'; color = '#ff6a6a'; }
     if (e.kind === 'rank') { text = `評判 ${e.rank}！`; color = '#7af0ff'; }
-    if (e.kind === 'reward') { text = '当たり！'; }
+    if (e.kind === 'reward') { text = '当たり！'; life = 45; }
     if (!text || age < 0 || age > life) continue;
     if (e.kind === 'shout') {
       g.globalAlpha = Math.max(0, 0.35 - age / 40);
       g.fillStyle = '#ffffff'; g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+    }
+    if (e.kind === 'party' && e.boss) {
+      const W = g.canvas.width, H = g.canvas.height;
+      const grd = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.7);
+      grd.addColorStop(0, 'rgba(255,60,80,0)'); grd.addColorStop(1, 'rgba(255,60,80,0.55)');
+      g.globalAlpha = Math.max(0, 0.5 + 0.5 * Math.sin(age * 0.6)) * Math.max(0, 1 - age / life);
+      g.fillStyle = grd; g.fillRect(0, 0, W, H);
+    }
+    if (e.kind === 'reward' && e.k) {
+      const cx = g.canvas.width / 2, cy = g.canvas.height * 0.45 + font * 4;
+      g.save(); g.translate(cx, cy); g.rotate(age * 0.05);
+      g.globalAlpha = Math.max(0, Math.min(1, age / 4, (life - age) / 8)) * 0.55;
+      g.fillStyle = '#ffd23a';
+      const R = Math.min(g.canvas.width, g.canvas.height) * 0.35;
+      for (let i = 0; i < 12; i++) { g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R, (i / 12) * Math.PI * 2, (i / 12) * Math.PI * 2 + 0.18); g.closePath(); g.fill(); }
+      g.restore();
     }
     const big = Math.round(font * (small ? 1.8 : 2));
     g.font = `${big}px "DotGothic16", monospace`;
@@ -349,7 +560,7 @@ function drawFx(g, s, fx, now, ox, oy, scale, small) {
 // 動く物があるか（なければ描き直さない）
 export function moving(s, fx) {
   if (s.heroes.length || s.drops.length) return true;
-  return fx.some((e) => s.tick - e.t <= 30);
+  return fx.some((e) => s.tick - e.t <= 60);
 }
 
 // 画面の点 → マスの番号
