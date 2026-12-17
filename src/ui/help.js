@@ -9,7 +9,7 @@ import {
 } from '../core/data.js';
 import { monSprite, monShadow, heroSprite, lordSprite, clerkSprite, dropSprite, spriteUrl } from './sprites.js';
 import { render } from './scene.js';
-import { heroLabel } from './text.js';
+import { immuneTag } from './text.js';
 
 // ---- 小さな絵 ----
 const img = (key, cv, cls = '') => `<img class="spr ${cls}" src="${spriteUrl(key, cv)}" alt="" draggable="false">`;
@@ -108,7 +108,7 @@ const FIG = {
   heroes: (s) => `<div class="hero-list">${HERO_IDS.map((t) => {
     const H = HEROES[t];
     const open = !s || H.rank <= s.rank;
-    return `<div class="hl ${open ? '' : 'locked'}">${hero(t)}<b>${heroLabel(t)}</b><small>${ROUTES[H.route]}</small><span class="hl-tags">苦手 ${fam(H.weak)} 平気 ${fam(H.tough)}${H.rank > 1 ? ` <em>評判${H.rank}から</em>` : ''}</span></div>`;
+    return `<div class="hl ${open ? '' : 'locked'}">${hero(t)}<b>${H.name}</b><small>${ROUTES[H.route]}${immuneTag(t)}</small><span class="hl-tags">苦手 ${fam(H.weak)} 平気 ${fam(H.tough)}${H.rank > 1 ? ` <em>評判${H.rank}から</em>` : ''}</span></div>`;
   }).join('')}</div>`,
   dizzy: () => mapFig(() => {
     const s = miniState(8, 5, [PATH], [['ghost', 2, 2], ['rat', 4, 4]]);
@@ -186,7 +186,7 @@ export const HELP = [
     { id: 'cheer', title: 'おうえん', fig: 'cheer', points: ['チアこあくま・おばけ合唱団', '届く所にいる仲間の魔物の驚きが上がる（音符が出る）', '重なると足し算'] },
   ] },
   { group: '冒険者', items: [
-    { id: 'heroes', title: '冒険者と道の選び方', fig: 'heroes', points: ['種類ごとに道の選び方・苦手・平気がちがう', '（ ）の中は付かない状態', '評判が上がると新しい冒険者が来る'] },
+    { id: 'heroes', title: '冒険者と道の選び方', fig: 'heroes', points: ['種類ごとに道の選び方・苦手・平気がちがう', '道の説明の後ろの印は、付かない状態（その状態にならない）', '評判が上がると新しい冒険者が来る'] },
     { id: 'dizzy', title: '元気と目を回す', fig: 'dizzy', points: ['驚くと元気が減り、同じだけ魔力になる', `元気が0 で星を回して帰る（おまけは元気の${DIZZY_PCT}%）`, '魔王の部屋まで来ても、魔王に驚いて帰る'] },
     { id: 'status', title: '状態', fig: 'status', points: ['魔物が付ける印。頭の上の色の点', 'はまった＝止まる、ねばねば＝遅い、ふらふら＝戻る'] },
     { id: 'likes', title: '好物と苦手', fig: 'likes', points: ['好物の状態の冒険者には驚き2倍', '苦手ななかまは2倍、平気ななかまは半分'] },
@@ -225,17 +225,23 @@ export function figure(id, s) {
   return typeof r === 'string' ? { html: r, mount: () => {} } : r;
 }
 
-// 遊び方と用語集の中身を root に作る。sel は選んだ項目の id
+// 遊び方と用語集の中身を root に作る。sel は選んだ項目の id。
+// 左の一覧は1回だけ作り、押したら右の中身と「選んだ」の印だけ変える（一覧は流れない・勝手にスクロールしない。人、12/18）
 export function mountHelp(root, s, sel, onSelect) {
   const items = HELP.flatMap((g) => g.items);
+  if (!root.querySelector('.help')) {
+    root.innerHTML = `<div class="help">
+      <nav class="help-nav">${HELP.map((g) => `<p class="help-g">${g.group}</p>${g.items.map((it) => `<button class="help-i" data-id="${it.id}">${it.title}</button>`).join('')}`).join('')}</nav>
+      <section class="help-body"></section>
+    </div>`;
+    for (const b of root.querySelectorAll('.help-i')) b.addEventListener('click', () => onSelect(b.dataset.id));
+  }
   const cur = items.find((it) => it.id === sel) || items[0];
-  root.innerHTML = `<div class="help">
-    <nav class="help-nav">${HELP.map((g) => `<p class="help-g">${g.group}</p>${g.items.map((it) => `<button class="help-i ${it.id === cur.id ? 'on' : ''}" data-id="${it.id}">${it.title}</button>`).join('')}`).join('')}</nav>
-    <section class="help-body"><h3>${cur.title}</h3><div class="help-fig" id="help-fig"></div><ul class="help-pts">${cur.points.map((p) => `<li>${p}</li>`).join('')}</ul></section>
-  </div>`;
+  for (const b of root.querySelectorAll('.help-i')) b.classList.toggle('on', b.dataset.id === cur.id);
+  const body = root.querySelector('.help-body');
+  body.innerHTML = `<h3>${cur.title}</h3><div class="help-fig" id="help-fig"></div><ul class="help-pts">${cur.points.map((p) => `<li>${p}</li>`).join('')}</ul>`;
+  body.scrollTop = 0;
   const f = figure(cur.fig, s);
-  root.querySelector('#help-fig').innerHTML = f.html;
-  f.mount(root);
-  for (const b of root.querySelectorAll('.help-i')) b.addEventListener('click', () => onSelect(b.dataset.id));
-  root.querySelector('.help-i.on')?.scrollIntoView({ block: 'nearest' });
+  body.querySelector('#help-fig').innerHTML = f.html;
+  f.mount(body);
 }

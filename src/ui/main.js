@@ -14,7 +14,7 @@ import { render, moving, cellFromPoint, dropAt, reachCells } from './scene.js';
 import { monSprite, monShadow, heroSprite, lordSprite, clerkSprite, dropSprite, spriteUrl, hasSprite } from './sprites.js';
 import { pipSupported, openPip, updatePipHud } from './pip.js';
 import { wake, play, setAudio } from './audio.js';
-import { heroLabel } from './text.js';
+import { heroLine, immuneTag } from './text.js';
 import { runSummon } from './summon.js';
 import { mountHelp, figure } from './help.js';
 
@@ -649,7 +649,7 @@ function refreshSide(force = false) {
       const ok = r.total >= r.hp;
       const pct = Math.min(100, Math.round((r.total / r.hp) * 100));
       const key = tab === 'next' ? `next:${i}` : `all:${r.type}`;
-      return `<button class="hchip ${ok ? 'ok' : ''} ${r.boss ? 'boss' : ''} ${app.routeKey === key ? 'on' : ''}" data-key="${key}" title="${r.boss ? '大物の' : ''}${heroLabel(r.type)}：${routeText(r)}。押すと通る道を出す">
+      return `<button class="hchip ${ok ? 'ok' : ''} ${r.boss ? 'boss' : ''} ${app.routeKey === key ? 'on' : ''}" data-key="${key}" title="${r.boss ? '大物の' : ''}${heroLine(r.type, routeText(r))}。押すと通る道を出す">
         <span class="hchip-img">${heroImg(r.type, r.boss)}${r.n > 1 ? `<small>×${r.n}</small>` : ''}${H.immune.map((x) => `<i class="imm" style="--c:${STATUS[x].color}"></i>`).join('')}</span>
         <span class="fc"><span class="fc-bar"><i style="width:${pct}%"></i></span><em>${app.fmt(Math.min(r.total, 9999999))}<small>/${app.fmt(r.hp)}</small></em></span>
         <span class="fc-end">${ok ? '<i class="ico-dizzy"></i>' : '<i class="ico-throne"></i>'}</span>
@@ -661,8 +661,8 @@ function refreshSide(force = false) {
     const tb = S.partiesToBoss(s.partyNo);
     $('next-boss').innerHTML = tb === 0 ? '<b class="boss-now">次は大物！</b>' : `大物まで ${tb} 組`;
     const rr = routeRow();
-    $('next-hint').title = rr ? `${heroLabel(rr.type)}：${routeText(rr)}` : '';
-    $('next-hint').innerHTML = rr ? `<b>${rr.boss ? '大物の' : ''}${heroLabel(rr.type)}</b>：${routeText(rr)}`
+    $('next-hint').title = rr ? heroLine(rr.type, routeText(rr)) : '';
+    $('next-hint').innerHTML = rr ? `<b>${rr.boss ? '大物の' : ''}${HEROES[rr.type].name}</b><span class="nh-route">：${routeText(rr)}</span>${immuneTag(rr.type)}`
       : tab === 'next' ? '数字は、いまの組み方で驚く見込み／元気。押すと通る道が出る。'
         : `評判${s.rank}の冒険者がひとりで通ったとき。押すと通る道が出る。`;
   });
@@ -919,7 +919,7 @@ function rankNews(r) {
   if (u.party > partySize(r - 1)) got.push(`一団が${u.party}人に`);
   got.push(`置ける魔物が${u.cap}に`);
   if (u.mons.length) got.push(`召喚に新しい魔物${u.mons.length}`);
-  if (u.heroes.length) got.push(`${u.heroes.map((h) => heroLabel(h)).join('・')}が来る`);
+  if (u.heroes.length) got.push(`${u.heroes.map((h) => HEROES[h].name).join('・')}が来る`);
   if (u.stances.length) got.push(`作戦「${u.stances.map((id) => STANCES[id].name).join('・')}」`);
   if (u.size) got.push(`迷宮が${u.size[1]}×${u.size[2]}に`);
   if (u.boss.length) got.push('大物の当たりが1つ開く');
@@ -945,7 +945,7 @@ function getsHtml(s, r, { small = false } = {}) {
   const parts = [];
   if (u.mons.length) parts.push(`<span class="gets-mons" title="召喚に出る魔物 ${u.mons.length}">${u.mons.map(mon).join('')}</span>`);
   if (u.boss.length) parts.push(`<span class="gets-boss" title="大物を追い返すと仲間になる">${u.boss.map(mon).join('')}${small ? '' : '<small>大物の当たり</small>'}</span>`);
-  if (u.heroes.length && r > 1) parts.push(`<span class="gets-heroes" title="新しい冒険者">${u.heroes.map((h) => heroImg(h)).join('')}<small>${u.heroes.map((h) => heroLabel(h)).join('・')}</small></span>`);
+  if (u.heroes.length && r > 1) parts.push(`<span class="gets-heroes" title="新しい冒険者">${u.heroes.map((h) => heroImg(h)).join('')}<small>${u.heroes.map((h) => HEROES[h].name).join('・')}</small>${u.heroes.map((h) => immuneTag(h)).join('')}</span>`);
   if (small) return parts.join('');
   if (u.stances.length && r > 1) parts.push(...u.stances.map((id) => `<span class="tag stance"><i class="ico-stance-${id}"></i>作戦「${STANCES[id].name}」</span>`));
   if (u.size && r > 1) parts.push(`<span class="tag grow">迷宮が ${u.size[1]}×${u.size[2]} に広がる</span>`);
