@@ -33,6 +33,7 @@ export function exportText(s) {
 
 export function importText(text) {
   const o = JSON.parse(text);
+  if (o.game === 'meikyu-kaien' && o.v < SAVE_VERSION) { const e = new Error('old'); e.code = 'old'; throw e; }
   if (o.game !== 'meikyu-kaien' || o.v !== SAVE_VERSION || !valid(o)) throw new Error('迷宮開園の書き出しではありません');
   delete o.game;
   return o;

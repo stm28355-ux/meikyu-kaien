@@ -19,7 +19,7 @@ import { runSummon } from './summon.js';
 
 const $ = (id) => document.getElementById(id);
 const FRAME_MS = 1000 / 30;
-const BIG_GAP_TICKS = 600; // 60秒より長く止まっていた（スリープなど）ときは、まとめて計算してお知らせを出す
+const BIG_GAP_TICKS = 600; // 60秒より長く止まっていた（パソコンが眠ったなど）ときは、閉じていた間と同じに数えてお知らせを出す
 
 const app = {
   s: null,
@@ -59,16 +59,20 @@ const app = {
     const n = Math.floor((t - this.s.clockMs) / TICK_MS);
     if (n <= 0) return;
     if (n > BIG_GAP_TICKS) {
-      const before = { ...this.s.stats, rank: this.s.rank };
-      S.advance(this.s, t);
-      const sum = S.summary(this.s, before, n * TICK_MS, n * TICK_MS);
-      sum.open = true;
+      // ワーカーの時計は裏でも止まらないので、60秒より長い空きは眠っていた間（閉じていた間と同じ速さ・12時間まで）
+      const sum = S.catchUpClosed(this.s, t);
       this.fx.length = 0; this.fxSeen = 0;
-      if (this.s.ad.done && this.s.ad.end && t - this.s.ad.end < n * TICK_MS) this.adEndGlow = true;
-      showAway(sum);
+      if (sum) {
+        sum.open = true;
+        if (this.s.ad.done && this.s.ad.end && t - this.s.ad.end < sum.awayMs) this.adEndGlow = true;
+        sum.bag = S.openBag(this.s);
+        showAway(sum);
+      }
     } else {
       S.advance(this.s, t, { fx: this.fx });
       this.handleFx();
+      // R3：タブを見ている間は、30秒で袋に入った落とし物もすぐ入る
+      if (this.s.bag.n && !document.hidden) collectBag();
     }
     this.dirty = true;
     if (t - this.lastSave > 10000) this.store();
@@ -143,6 +147,7 @@ const app = {
 
 async function boot() {
   $('ver').textContent = `v${VERSION}${TEST ? '（試し）' : ''}`;
+  $('favicon').href = spriteUrl('lord:false', lordSprite(false));
   setAudio(app.settings);
   document.addEventListener('pointerdown', () => wake(), true);
   document.addEventListener('keydown', () => wake(), true);
@@ -151,11 +156,11 @@ async function boot() {
     app.store();
     app.active = false;
     app.pip?.win.close();
-    showDialog('<h2>別のタブに移りました</h2><p>このタブは止めました。続きは、あとから開いたタブで遊べます。</p>', []);
+    showDialog('<h2>別のタブに移りました</h2><p>このタブは止めました。続きは、あとから開いたタブで遊べます。</p>', [{ label: 'このタブで続ける（読み込み直す）', fn: () => location.reload() }], { closable: false });
   });
   const ok = await acquire(lost);
   if (!ok) {
-    showDialog('<h2>別のタブで遊んでいます</h2><p>同じダンジョンを2つのタブで動かすと、記録が食い違います。</p>', [
+    showDialog('<h2>別のタブで遊んでいます</h2><p>同じ迷宮を2つのタブで動かすと、記録が食い違います。</p>', [
       { label: 'こちらで遊ぶ', primary: true, fn: async () => { closeDialog(); if (await takeOver(lost)) start(); } },
     ], { closable: false });
     return;
@@ -167,7 +172,7 @@ function lost() {
   if (!app.active) return;
   app.active = false;
   app.pip?.win.close();
-  showDialog('<h2>別のタブに移りました</h2><p>このタブは止めました。続きは、あとから開いたタブで遊べます。</p>', []);
+  showDialog('<h2>別のタブに移りました</h2><p>このタブは止めました。続きは、あとから開いたタブで遊べます。</p>', [{ label: 'このタブで続ける（読み込み直す）', fn: () => location.reload() }], { closable: false });
 }
 
 function start() {
@@ -293,6 +298,11 @@ function forecast() {
   return rows;
 }
 
+// 道の選び方の言葉（みんなの道の僧侶は、ひとりで来た時の道を見せる）
+function routeText(r) {
+  return r.rule === 'follow' ? '前の仲間と同じ選び方（ひとりなら近道。出ている道は近道）' : ROUTES[r.rule];
+}
+
 // みんなの道：来るようになった冒険者が、ひとりでいまの組み方を通ったとき
 let faKey = '';
 let faRows = [];
@@ -367,7 +377,9 @@ function initTab() {
     const c = cellOf(e);
     if (p.mode === 'move') {
       if (p.moved && c >= 0 && c !== p.from) {
+        const k = app.s.mons[p.from]?.k;
         if (app.act((s) => S.moveMon(s, p.from, c))) { app.sel = c; play('click'); }
+        else if (k) toast(putWhy(k));
       } else selectTile(p.from);
       app.dirty = true;
       return;
@@ -440,10 +452,7 @@ function placeAt(c) {
   const i = invIndex(app.selInv);
   if (i < 0) { app.selInv = null; refreshSide(true); return; }
   const k = app.s.inv[i].k;
-  if (!S.canPut(app.s, k, c)) {
-    toast(MONSTERS[k].reach === 'step' ? `${MONSTERS[k].name}は踏ませる魔物なので、床に置きます` : '入口と魔王の部屋の前には置けません');
-    return;
-  }
+  if (!S.canPut(app.s, k, c)) { toast(putWhy(k)); return; }
   if (!app.s.mons[c] && S.placedCount(app.s) >= S.capOf(app.s)) {
     toast(`置ける魔物は ${S.capOf(app.s)} まで（評判で増えます）。置いた魔物の上に置くと入れ替わります`);
     return;
@@ -453,6 +462,10 @@ function placeAt(c) {
   app.sel = c;
   if (invIndex(app.selInv) < 0) app.selInv = null;
   refreshSide(true);
+}
+
+function putWhy(k) {
+  return MONSTERS[k].reach === 'step' ? `${MONSTERS[k].name}は踏ませる魔物なので、床に置きます` : '入口と魔王の部屋の前には置けません';
 }
 
 function selectTile(c) {
@@ -470,6 +483,9 @@ function mapHint() {
   if (app.selInv) {
     const k = app.selInv.split(':')[0];
     t = c >= 0 ? (S.canPut(s, k, c) ? `押す：${MONSTERS[k].name}を置く` : '<em>ここには置けません</em>') : `${MONSTERS[k].name}を置くマスを押す（Esc でやめる）`;
+  } else if (app.paint?.mode === 'move' && app.paint.moved) {
+    const k = s.mons[app.paint.from]?.k;
+    t = k && c >= 0 ? (S.canPut(s, k, c) ? `離す：${MONSTERS[k].name}をここへ動かす${s.mons[c] && c !== app.paint.from ? '（入れ替える）' : ''}` : '<em>ここには置けません</em>') : '';
   } else if (app.hoverDrop >= 0) t = '押す：落とし物を拾う';
   else if (c < 0) t = '岩をなぞると床を敷く／魔物はドラッグで動かす／右クリックで埋める・手持ちへ戻す';
   else if (s.mons[c]) t = `押す：${MONSTERS[s.mons[c].k].name}を見る　ドラッグ：動かす　右クリック：手持ちへ戻す`;
@@ -516,7 +532,7 @@ function initHandDrag() {
     const was = d; d = null;
     if (!was.ghost) return;
     was.ghost.remove();
-    suppressClick = true;
+    suppressClick = performance.now() + 250;
     const map = $('map');
     const r = map.getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) { app.selInv = null; refreshSide(true); return; }
@@ -525,7 +541,7 @@ function initHandDrag() {
     app.selInv = null; refreshSide(true);
   });
 }
-let suppressClick = false;
+let suppressClick = 0; // この時刻までの押しは、ドラッグを離した合図なので無視する
 
 async function togglePip() {
   if (!pipSupported) return;
@@ -551,7 +567,8 @@ function refreshHud(force = false) {
   const key = [Math.floor(s.magic), s.tickets, s.fame, Math.ceil(left / 1000), s.adLen, app.adEndGlow, !!app.pip, app.pipWasOpen].join('|');
   if (!force && key === lastHudKey) return;
   lastHudKey = key;
-  $('magic').textContent = app.fmt(s.magic);
+  $('magic').textContent = s.magic >= 1e8 ? app.short(s.magic) : app.fmt(s.magic);
+  $('magic').parentElement.title = `魔力 ${app.fmt(s.magic)}：冒険者を驚かせるとたまる。床・レベル・召喚に使う`;
   $('tickets').textContent = s.tickets;
   const lo = FAME_STEPS[s.rank - 1], hi = FAME_STEPS[s.rank];
   $('rank').textContent = `評判 ${s.rank}`;
@@ -579,7 +596,7 @@ function refreshHud(force = false) {
   $('gacha-badge').textContent = s.tickets > 0 ? s.tickets : '';
   const pb = $('pip-open');
   pb.disabled = !pipSupported;
-  pb.title = pipSupported ? '右下に浮く小窓で、ダンジョンを眺める' : 'このブラウザでは小窓が使えません（Chrome か Edge で開いてください）。このタブの画面で遊べます';
+  pb.title = pipSupported ? '右下に浮く小窓で、迷宮を眺める' : 'このブラウザでは小窓が使えません（Chrome か Edge で開いてください）。このタブの画面で遊べます';
   pb.querySelector('span').textContent = app.pip ? '小窓を閉じる' : app.pipWasOpen ? '小窓をもう一度開く' : '小窓で見る';
   pb.classList.toggle('attn', !app.pip && (app.pipWasOpen || (!app.settings.pipOnce && !s.ad.done && pipSupported)));
   const note = $('stage-note');
@@ -649,8 +666,8 @@ function refreshSide(force = false) {
     $('next-boss').innerHTML = tb === 0 ? '<b class="boss-now">次は大物！</b>' : `大物まで ${tb} 組`;
     const rr = routeRow();
     const imm = (r) => HEROES[r.type].immune.length ? `（${HEROES[r.type].immune.map((x) => STATUS[x].not).join('・')}）` : '';
-    $('next-hint').title = rr ? `${HEROES[rr.type].name}：${ROUTES[rr.rule]}${imm(rr)}` : '';
-    $('next-hint').innerHTML = rr ? `<b>${rr.boss ? '大物の' : ''}${HEROES[rr.type].name}</b>：${ROUTES[rr.rule]}${imm(rr)}`
+    $('next-hint').title = rr ? `${HEROES[rr.type].name}${imm(rr)}：${routeText(rr)}` : '';
+    $('next-hint').innerHTML = rr ? `<b>${rr.boss ? '大物の' : ''}${HEROES[rr.type].name}</b>${imm(rr)}：${routeText(rr)}`
       : tab === 'next' ? '数字は、いまの組み方で驚く見込み／元気。押すと通る道が出る。'
         : `評判${s.rank}の冒険者がひとりで通ったとき。押すと通る道が出る。`;
   });
@@ -716,7 +733,7 @@ function refreshSide(force = false) {
       : '<p class="hint">手持ちはありません。上の「召喚」で魔物を呼べます。</p>';
     for (const b of $('hand-list').querySelectorAll('.hcard')) {
       b.addEventListener('click', (e) => {
-        if (suppressClick) { suppressClick = false; return; }
+        if (performance.now() < suppressClick) { suppressClick = 0; return; }
         if (e.target.closest('[data-merge]')) { mergeKey(b.dataset.key); return; }
         app.selInv = app.selInv === b.dataset.key ? null : b.dataset.key;
         app.sel = -1; app.dirty = true; refreshSide(true); mapHint();
@@ -759,7 +776,7 @@ function monDetail(s, k, r = 1) {
       <p class="mon-stat"><i class="ico-pow"></i>1回 <b>${amount}</b>　<small>${(M.every / 10).toFixed(1)}秒ごと</small></p>
     </div>${reachMini(M.reach)}</div>
     ${M.cheer ? `<p class="mon-line cheer"><i class="ico-note"></i>おうえん：届く所の仲間の驚き <b>+${M.cheer}%</b></p>` : ''}
-    ${M.applies || M.likes.length ? `<p class="mon-line">${M.applies ? `付ける ${statusTag(M.applies)}` : ''}${M.likes.length ? `${M.applies ? '　' : ''}好物 ${M.likes.map(statusTag).join('')}<small>の冒険者に2倍</small>` : ''}</p>` : ''}
+    ${M.applies || M.likes.length ? `<p class="mon-line">${M.applies ? `付ける ${statusTag(M.applies)}` : ''}${M.likes.length ? `${M.applies ? '　' : ''}好物 ${M.likes.map(statusTag).join('')}<small>の冒険者に${s.stance === 'slow' ? '3倍（じっくり）' : '2倍'}</small>` : ''}</p>` : ''}
     ${weakBy || toughBy ? `<p class="mon-line who">${weakBy ? `苦手 ${weakBy}` : ''}${toughBy ? `　平気 ${toughBy}` : ''}</p>` : ''}`;
 }
 
@@ -811,6 +828,7 @@ function feedKey(key, all = false) {
 }
 
 function invHtml(s, key) {
+  if (invIndex(key) < 0) return tileHtml(s, -1);
   const [k, rs] = key.split(':');
   const r = Number(rs);
   const n = s.inv.filter((x) => x.k === k && x.r === r).length;
@@ -818,7 +836,7 @@ function invHtml(s, key) {
   const up = S.canMerge(s, k, r) ? `<button class="btn merge-one" data-act="merge" data-key="${key}" title="3つ重ねて★${r + 1}にする（1回の驚き ${S.monPower(s, k, r + 1)}）">★${r + 1}に</button>` : '';
   const room = LV_MAX - s.dex[k].lv;
   const feed = S.canFeed(s, k, r) ? `<button class="btn feed" data-act="feed" data-key="${key}" title="この1つを食べさせて、${MONSTERS[k].name}みんなのレベルを上げる">食べる +${Math.min(FEED_LV[r - 1], room)}</button>`
-    + (n > 1 && room > FEED_LV[r - 1] ? `<button class="btn feed" data-act="feedall" data-key="${key}" title="この段の${n}つを全部食べさせる">全部 +${Math.min(FEED_LV[r - 1] * n, room)}</button>` : '') : '';
+    + (n > 1 && !S.canMerge(s, k, r) && room > FEED_LV[r - 1] ? `<button class="btn feed" data-act="feedall" data-key="${key}" title="この段の${n}つを全部食べさせる">全部 +${Math.min(FEED_LV[r - 1] * n, room)}</button>` : '') : '';
   return { title: `くわしく <small>手持ち ×${n} ${next}</small>`, html: `${monDetail(s, k, r)}<div class="row-btns">${levelBtn(s, k)}${feed}${up}</div>` };
 }
 
@@ -902,12 +920,14 @@ function showGacha(results = null) {
 // 評判が上がったお知らせ：その評判で開いた物だけを書く
 function rankNews(r) {
   const u = unlocksOf(r);
-  const got = [`一団が${u.party}人に`, `置ける魔物が${u.cap}に`];
+  const got = [];
+  if (u.party > partySize(r - 1)) got.push(`一団が${u.party}人に`);
+  got.push(`置ける魔物が${u.cap}に`);
   if (u.mons.length) got.push(`召喚に新しい魔物${u.mons.length}`);
   if (u.heroes.length) got.push(`${u.heroes.map((h) => HEROES[h].name).join('・')}が来る`);
   if (u.stances.length) got.push(`作戦「${u.stances.map((id) => STANCES[id].name).join('・')}」`);
   if (u.size) got.push(`迷宮が${u.size[1]}×${u.size[2]}に`);
-  if (u.boss.length) got.push('次の大物の当たり');
+  if (u.boss.length) got.push('大物の当たりが1つ開く');
   return `評判が <b>${r}</b> に上がりました！ ${got.join('・')}（札+1）`;
 }
 
@@ -951,7 +971,7 @@ function goalHtml(s) {
   const lo = FAME_STEPS[s.rank - 1], hi = FAME_STEPS[s.rank];
   const left = hi - s.fame;
   el.innerHTML = `<span class="goal-k">次の節目</span>
-    <span class="goal-main"><b>評判${r}「${CHAPTERS[r - 1].title}」</b><span class="goal-bar"><i style="width:${Math.min(100, ((s.fame - lo) / (hi - lo)) * 100)}%"></i></span><small>目を回して帰る冒険者 あと <em>${app.fmt(left)}</em> 人</small></span>
+    <span class="goal-main"><b>評判${r}「${CHAPTERS[r - 1].title}」</b><span class="goal-bar"><i style="width:${Math.min(100, ((s.fame - lo) / (hi - lo)) * 100)}%"></i></span><small>あと <em>${app.fmt(left)}</em>（目を回して帰ると +1・大物 +10）</small></span>
     <span class="goal-gets">${getsHtml(s, r, { small: true })}</span>`;
 }
 
@@ -964,7 +984,7 @@ function showRoad() {
     return `<div class="road-row ${st}">
       <span class="road-no">${r}</span>
       <div class="road-body">
-        <p class="road-h"><b>${ch.title}</b> <small>${r === 1 ? 'はじまり' : `目を回して帰った冒険者 ${app.fmt(need)}`}${st === 'now' ? `（あと ${app.fmt(need - s.fame)}）` : ''}</small>${r === RANK_MAX ? '<span class="tag fin">完成</span>' : ''}</p>
+        <p class="road-h"><b>${ch.title}</b> <small>${r === 1 ? 'はじまり' : `評判の数 ${app.fmt(need)}`}${st === 'now' ? `（あと ${app.fmt(need - s.fame)}）` : ''}</small>${r === RANK_MAX ? '<span class="tag fin">完成</span>' : ''}</p>
         <div class="road-gets">${getsHtml(s, r)}</div>
       </div>
       ${st === 'done' ? `<button class="btn small" data-replay="${r}">場面</button>` : st === 'now' ? '<span class="road-next">次</span>' : ''}
@@ -972,7 +992,7 @@ function showRoad() {
   }).join('');
   const bossHave = BOSS_REWARDS.filter((k) => s.dex[k]).length;
   const nextBoss = S.nextReward(s);
-  showDialog(`<h2>道のり <small>評判 ${s.rank} / ${RANK_MAX}　評判${RANK_MAX}で三つ星迷宮（完成）</small></h2>
+  showDialog(`<h2>道のり <small>評判 ${s.rank} / ${RANK_MAX}　評判${RANK_MAX}で三つ星迷宮（完成）。評判の数は、目を回して帰った冒険者（大物は10）</small></h2>
     <div class="road-side">
       <div class="road-goal"><b>大物の当たり</b> <small>${bossHave} / ${BOSS_REWARDS.length}</small>
         <div class="gets-mons">${BOSS_REWARDS.map((k) => s.dex[k] ? monImg(k) : shadowImg(k)).join('')}</div>
@@ -1062,6 +1082,9 @@ function showDex(focus = null) {
   $('dialog').querySelector('[data-act="levelmax"]')?.addEventListener('click', (e) => { levelMax(e.currentTarget.dataset.k); showDex(focus); });
 }
 
+// 選んでいた物を消す（記録を入れ替えた時）
+function clearPicks() { app.sel = -1; app.selInv = null; app.hoverInv = null; app.routeKey = ''; app.paint = null; }
+
 // ---- お知らせ ----
 
 function showDialog(html, buttons = [{ label: '閉じる', primary: true }], { closable = true } = {}) {
@@ -1110,6 +1133,7 @@ function showAway(sum) {
       ${b ? `<li>落とし物 <b>${b.n}</b> 個${b.tickets ? `（召喚の札 <b>${b.tickets}</b> 枚）` : ''}</li>` : ''}
       ${sum.bosses ? `<li>追い返した大物 <b>${sum.bosses}</b></li>` : ''}
       ${sum.ranks ? `<li>評判が <b>${sum.ranks}</b> 上がった</li>` : ''}
+      ${sum.tickets > 0 ? `<li>召喚の札 <b>+${sum.tickets}</b>（宣伝の区切り・評判）</li>` : ''}
     </ul>
     ${capped ? '<p class="hint">12時間を超えた分は、冒険者が来ません。</p>' : ''}`);
 }
@@ -1121,7 +1145,7 @@ function showWelcome() {
 
 function showHowto() {
   showDialog(`<img class="dlg-face" src="${spriteUrl('clerk:true', clerkSprite(true))}" alt="" draggable="false"><h2>新米魔王さま、ようこそ</h2>
-    <p>冒険者を驚かせて、目を回して帰ってもらうダンジョンです。驚きが魔力になります。</p>
+    <p>冒険者を驚かせて、目を回して帰ってもらう迷宮です。驚きが魔力になります。</p>
     <ol class="howto">
       <li>岩をなぞって床を敷き、道を曲げて長くします。</li>
       <li>魔物を道のそばに置きます。届く所を通る間、何度も驚かせます。</li>
@@ -1146,25 +1170,28 @@ function showSettings() {
     const blob = new Blob([exportText(app.s)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `meikyu-kaien-${new Date().toISOString().slice(0, 10)}.json`;
+    const d = new Date();
+    a.download = `meikyu-kaien-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
     a.click();
   });
   $('set-import').addEventListener('click', () => {
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
     inp.onchange = async () => {
       try {
-        const o = importText(await inp.files[0].text());
+        let o;
+        try { o = importText(await inp.files[0].text()); } catch (err) { alert(err.code === 'old' ? '古い版（0.2 まで）の記録なので読み込めません。' : '読み込めませんでした。迷宮開園の「書き出す」で作ったファイルを選んでください。'); return; }
         app.s = S.migrate(o); app.fx = []; app.fxSeen = 0;
+        clearPicks();
         S.catchUpClosed(app.s, now());
         app.store(); app.dirty = true; refreshSide(true); refreshHud(true); closeDialog();
-      } catch (err) { alert(err.message); }
+      } catch (err) { console.warn(err); alert('読み込めませんでした。'); }
     };
     inp.click();
   });
   $('set-reset').addEventListener('click', () => {
-    showDialog('<h2>はじめから</h2><p>いまのダンジョンを消して、はじめからにします。元には戻せません（先に「書き出す」で残せます）。</p>', [
+    showDialog('<h2>はじめから</h2><p>いまの迷宮を消して、はじめからにします。元には戻せません（先に「書き出す」で残せます）。</p>', [
       { label: 'やめる', primary: true },
-      { label: '消してはじめから', fn: () => { app.s = S.newGame(now(), (Date.now() ^ (Math.random() * 2 ** 31)) >>> 0); app.fx = []; app.fxSeen = 0; app.sel = -1; app.selInv = null; app.store(); app.dirty = true; refreshSide(true); refreshHud(true); closeDialog(); showWelcome(); } },
+      { label: '消してはじめから', fn: () => { app.s = S.newGame(now(), (Date.now() ^ (Math.random() * 2 ** 31)) >>> 0); app.fx = []; app.fxSeen = 0; clearPicks(); app.store(); app.dirty = true; refreshSide(true); refreshHud(true); closeDialog(); showWelcome(); } },
     ]);
   });
 }
@@ -1182,7 +1209,7 @@ function initTest() {
     <button data-magic="5000">魔力+5000</button><button data-tix="10">札+10</button><button data-fame="1">評判+1</button><button data-shout>一声満タン</button><button data-reset>試しを消す</button><span id="test-speed"></span>`;
   p.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.skip) { skip(Number(b.dataset.skip)); app.update(); }
+    if (b.dataset.skip) { skip(Number(b.dataset.skip)); S.advance(app.s, now(), { fx: null }); app.update(); } // 開いたまま進めた形
     if (b.dataset.away) {
       app.store(); app.active = false;
       skip(Number(b.dataset.away));

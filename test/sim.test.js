@@ -444,3 +444,11 @@ test('呼び名：画面の言葉に「勇者」は出ない（冒険者の1種�
     assert.ok(!(ch.title + ch.lines.map((l) => l[1]).join('')).includes('勇者'), `第${i + 1}話に「勇者」がある`);
   });
 });
+
+test('召喚の「あと N 回」は、出る魔物が全部そろった後に引いても 1〜10 のまま（下請けの確かめ 0.5.1 の7）', () => {
+  const s = S.newGame(T0, 7); s.tickets = 400;
+  for (let i = 0; i < 20; i++) S.gacha(s, 'ticket10');
+  assert.ok(S.pityLeft(s) >= 1 && S.pityLeft(s) <= PITY);
+  s.rank = 2;
+  assert.ok(S.pityLeft(s) >= 1 && S.pityLeft(s) <= PITY);
+});

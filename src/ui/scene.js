@@ -1,4 +1,4 @@
-// ダンジョンの絵。タブと小窓が同じ関数で描く。1マス16ドット。
+// 迷宮の絵。タブと小窓が同じ関数で描く。1マス16ドット。
 // 1ドット = 画面の点の整数倍（12/16：点に合わせる）。小窓は1倍、タブは窓に合う整数倍。
 import { heroPos, heroCell, entryCell, throneCell, boostOf, ENTRANCE, THRONE } from '../core/sim.js';
 import { MONSTERS, STATUS, STATUS_IDS, REACH } from '../core/data.js';

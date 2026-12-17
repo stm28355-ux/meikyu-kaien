@@ -162,7 +162,7 @@ export const STANCES = {
   together: { name: 'たたみかけ', text: '連鎖1つの上乗せが +10%（ふだん +5%）' },
   lord:     { name: '魔王の出番', text: '魔王の部屋の驚きが5倍、魔王の一声が2倍の速さでたまる' },
   boss:     { name: '大物ねらい', text: '大物への驚きが3倍（ふつうの冒険者には半分）', rank: 3 },
-  slow:     { name: 'じっくり',   text: '状態が2倍長く続き、好物の驚きが3倍（ふだん2倍）', rank: 6 },
+  slow:     { name: 'じっくり',   text: '状態が2倍長く続き、好物の上乗せが2倍（好物1つで3倍、ふだん2倍）', rank: 6 },
 };
 export const STANCE_IDS = Object.keys(STANCES);
 export const stanceOpen = (id, rank) => (STANCES[id].rank || 1) <= rank;

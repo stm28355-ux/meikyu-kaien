@@ -152,6 +152,7 @@ export function migrate(s) {
   if (!s.bag) s.bag = { magic: 0, tickets: 0, n: 0 };
   if (s.chapter === undefined) s.chapter = s.rank; // 0.3 の記録：前の場面はとばす
   if (s.rewardNo === undefined) s.rewardNo = BOSS_REWARDS.filter((k) => s.dex[k]).length;
+  if (s.sinceNew > PITY - 1) s.sinceNew = 0;
   if (s.stance && !STANCES[s.stance]) s.stance = null;
   return s;
 }
@@ -266,7 +267,7 @@ export function step(s, closed = false, fx = null) {
 export function catchUpClosed(s, nowMs) {
   const gap = nowMs - s.clockMs;
   if (gap < TICK_MS) return null;
-  const before = { ...s.stats, rank: s.rank };
+  const before = { ...s.stats, rank: s.rank, tickets: s.tickets };
   const capMs = Math.min(gap, CLOSED_CAP_MS);
   advance(s, s.clockMs + capMs, { closed: true });
   const rest = Math.floor((nowMs - s.clockMs) / TICK_MS) * TICK_MS;
@@ -286,6 +287,7 @@ export function summary(s, before, awayMs, countedMs) {
     magic: s.stats.magicTotal - before.magicTotal,
     bosses: s.stats.bosses - before.bosses,
     ranks: s.rank - before.rank,
+    tickets: before.tickets === undefined ? 0 : s.tickets - before.tickets,
   };
 }
 
@@ -831,7 +833,7 @@ function pullOne(s) {
   const k = list[rand(s) % list.length];
   const isNew = !s.dex[k];
   addMonster(s, k);
-  s.sinceNew = isNew ? 0 : s.sinceNew + 1;
+  s.sinceNew = isNew || !unowned.length ? 0 : s.sinceNew + 1; // 全部そろっている間は数えない（あと N 回が負にならない）
   s.pulls++;
   return { k, isNew };
 }
