@@ -20,10 +20,6 @@ const C = {
 function hash(n) { n = (n ^ 61) ^ (n >>> 16); n = Math.imul(n, 0x27d4eb2d); n ^= n >>> 15; return n >>> 0; }
 
 // ---- 動かない物（床・壁・門・魔王の部屋）は組み直すまで使い回す ----
-let bgKey = '';
-let bgCanvas = null;
-let outerKey = '';
-let outerCanvas = null;
 
 // マップの外：大きな石組みと、マップを囲む石の枠（大きさが変わるまで使い回す）
 function drawOuter(lw, lh, ox, oy, md) {
@@ -228,13 +224,14 @@ export function render(cv, s, o = {}) {
   const ox = Math.floor((lw - md.w) / 2), oy = Math.floor((lh - md.h) / 2);
   g.setTransform(scale, 0, 0, scale, 0, 0);
   g.imageSmoothingEnabled = false;
+  const memo = cv.__memo || (cv.__memo = {});
   const okey = `${lw}x${lh}:${ox},${oy}:${md.w}x${md.h}`;
-  if (okey !== outerKey) { outerCanvas = drawOuter(lw, lh, ox, oy, md); outerKey = okey; }
-  g.drawImage(outerCanvas, 0, 0);
+  if (okey !== memo.outerKey) { memo.outer = drawOuter(lw, lh, ox, oy, md); memo.outerKey = okey; }
+  g.drawImage(memo.outer, 0, 0);
   const key = `${s.ver}:${s.w}:${s.h}`;
-  if (key !== bgKey) { bgCanvas = drawBg(s); bgKey = key; }
+  if (key !== memo.bgKey || memo.floor !== s.floor) { memo.bg = drawBg(s); memo.bgKey = key; memo.floor = s.floor; }
   g.translate(ox, oy);
-  g.drawImage(bgCanvas, 0, 0);
+  g.drawImage(memo.bg, 0, 0);
   const tick = s.tick, frac = o.frac || 0, fx = o.fx || [];
   const now = tick + frac;
 

@@ -14,8 +14,9 @@ import { render, moving, cellFromPoint, dropAt, reachCells } from './scene.js';
 import { monSprite, monShadow, heroSprite, lordSprite, clerkSprite, dropSprite, spriteUrl, hasSprite } from './sprites.js';
 import { pipSupported, openPip, updatePipHud } from './pip.js';
 import { wake, play, setAudio } from './audio.js';
-import { GLOSSARY } from './text.js';
+import { heroLabel } from './text.js';
 import { runSummon } from './summon.js';
+import { mountHelp, figure } from './help.js';
 
 const $ = (id) => document.getElementById(id);
 const FRAME_MS = 1000 / 30;
@@ -140,6 +141,7 @@ const app = {
     this.pipWasOpen = true;
     this.store();
     refreshHud(true);
+    if (this.active) toast('小窓が閉じました。上の「小窓をもう一度開く」で開けます');
   },
 };
 
@@ -409,10 +411,7 @@ function initTab() {
     app.heroTab = b.dataset.tab; app.routeKey = ''; app.dirty = true; play('click'); refreshSide(true);
   });
   $('goal').addEventListener('click', () => showRoad());
-  $('btn-glossary').addEventListener('click', () => {
-    showDialog(`<h2>用語集</h2><dl class="gloss">${GLOSSARY.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`);
-    $('dialog').classList.add('wide');
-  });
+  $('btn-glossary').addEventListener('click', () => showHelp());
   initHandDrag();
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { app.sel = -1; app.selInv = null; app.routeKey = ''; app.dirty = true; refreshSide(true); mapHint(); }
@@ -551,6 +550,7 @@ async function togglePip() {
     if (!app.settings.pipOnce) { app.settings.pipOnce = true; saveSettings(app.settings); }
     app.pipDirty = true;
     refreshHud(true);
+    toast('小窓を開きました。このタブは裏に置いたままにしてください（タブを閉じると小窓も閉じます）');
   } catch (err) {
     console.warn(err);
   }
@@ -599,10 +599,6 @@ function refreshHud(force = false) {
   pb.title = pipSupported ? '右下に浮く小窓で、迷宮を眺める' : 'このブラウザでは小窓が使えません（Chrome か Edge で開いてください）。このタブの画面で遊べます';
   pb.querySelector('span').textContent = app.pip ? '小窓を閉じる' : app.pipWasOpen ? '小窓をもう一度開く' : '小窓で見る';
   pb.classList.toggle('attn', !app.pip && (app.pipWasOpen || (!app.settings.pipOnce && !s.ad.done && pipSupported)));
-  const note = $('stage-note');
-  note.textContent = !pipSupported ? 'このブラウザでは小窓が使えません。Chrome か Edge なら、右下の小窓で眺められます。'
-    : app.pip ? 'このタブは裏に置いたままにしてください（閉じると小窓も閉じます）。'
-      : app.pipWasOpen ? '小窓が閉じました。上の「小窓をもう一度開く」で開けます。' : '';
 }
 
 // ---- 横の欄 ----
@@ -653,8 +649,8 @@ function refreshSide(force = false) {
       const ok = r.total >= r.hp;
       const pct = Math.min(100, Math.round((r.total / r.hp) * 100));
       const key = tab === 'next' ? `next:${i}` : `all:${r.type}`;
-      return `<button class="hchip ${ok ? 'ok' : ''} ${r.boss ? 'boss' : ''} ${app.routeKey === key ? 'on' : ''}" data-key="${key}" title="${r.boss ? '大物の' : ''}${H.name}：${ROUTES[r.rule]}。押すと通る道を出す">
-        <span class="hchip-img">${heroImg(r.type, r.boss)}${r.n > 1 ? `<small>×${r.n}</small>` : ''}</span>
+      return `<button class="hchip ${ok ? 'ok' : ''} ${r.boss ? 'boss' : ''} ${app.routeKey === key ? 'on' : ''}" data-key="${key}" title="${r.boss ? '大物の' : ''}${heroLabel(r.type)}：${routeText(r)}。押すと通る道を出す">
+        <span class="hchip-img">${heroImg(r.type, r.boss)}${r.n > 1 ? `<small>×${r.n}</small>` : ''}${H.immune.map((x) => `<i class="imm" style="--c:${STATUS[x].color}"></i>`).join('')}</span>
         <span class="fc"><span class="fc-bar"><i style="width:${pct}%"></i></span><em>${app.fmt(Math.min(r.total, 9999999))}<small>/${app.fmt(r.hp)}</small></em></span>
         <span class="fc-end">${ok ? '<i class="ico-dizzy"></i>' : '<i class="ico-throne"></i>'}</span>
       </button>`;
@@ -665,9 +661,8 @@ function refreshSide(force = false) {
     const tb = S.partiesToBoss(s.partyNo);
     $('next-boss').innerHTML = tb === 0 ? '<b class="boss-now">次は大物！</b>' : `大物まで ${tb} 組`;
     const rr = routeRow();
-    const imm = (r) => HEROES[r.type].immune.length ? `（${HEROES[r.type].immune.map((x) => STATUS[x].not).join('・')}）` : '';
-    $('next-hint').title = rr ? `${HEROES[rr.type].name}${imm(rr)}：${routeText(rr)}` : '';
-    $('next-hint').innerHTML = rr ? `<b>${rr.boss ? '大物の' : ''}${HEROES[rr.type].name}</b>${imm(rr)}：${routeText(rr)}`
+    $('next-hint').title = rr ? `${heroLabel(rr.type)}：${routeText(rr)}` : '';
+    $('next-hint').innerHTML = rr ? `<b>${rr.boss ? '大物の' : ''}${heroLabel(rr.type)}</b>：${routeText(rr)}`
       : tab === 'next' ? '数字は、いまの組み方で驚く見込み／元気。押すと通る道が出る。'
         : `評判${s.rank}の冒険者がひとりで通ったとき。押すと通る道が出る。`;
   });
@@ -924,7 +919,7 @@ function rankNews(r) {
   if (u.party > partySize(r - 1)) got.push(`一団が${u.party}人に`);
   got.push(`置ける魔物が${u.cap}に`);
   if (u.mons.length) got.push(`召喚に新しい魔物${u.mons.length}`);
-  if (u.heroes.length) got.push(`${u.heroes.map((h) => HEROES[h].name).join('・')}が来る`);
+  if (u.heroes.length) got.push(`${u.heroes.map((h) => heroLabel(h)).join('・')}が来る`);
   if (u.stances.length) got.push(`作戦「${u.stances.map((id) => STANCES[id].name).join('・')}」`);
   if (u.size) got.push(`迷宮が${u.size[1]}×${u.size[2]}に`);
   if (u.boss.length) got.push('大物の当たりが1つ開く');
@@ -950,7 +945,7 @@ function getsHtml(s, r, { small = false } = {}) {
   const parts = [];
   if (u.mons.length) parts.push(`<span class="gets-mons" title="召喚に出る魔物 ${u.mons.length}">${u.mons.map(mon).join('')}</span>`);
   if (u.boss.length) parts.push(`<span class="gets-boss" title="大物を追い返すと仲間になる">${u.boss.map(mon).join('')}${small ? '' : '<small>大物の当たり</small>'}</span>`);
-  if (u.heroes.length && r > 1) parts.push(`<span class="gets-heroes" title="新しい冒険者">${u.heroes.map((h) => heroImg(h)).join('')}<small>${u.heroes.map((h) => HEROES[h].name).join('・')}</small></span>`);
+  if (u.heroes.length && r > 1) parts.push(`<span class="gets-heroes" title="新しい冒険者">${u.heroes.map((h) => heroImg(h)).join('')}<small>${u.heroes.map((h) => heroLabel(h)).join('・')}</small></span>`);
   if (small) return parts.join('');
   if (u.stances.length && r > 1) parts.push(...u.stances.map((id) => `<span class="tag stance"><i class="ico-stance-${id}"></i>作戦「${STANCES[id].name}」</span>`));
   if (u.size && r > 1) parts.push(`<span class="tag grow">迷宮が ${u.size[1]}×${u.size[2]} に広がる</span>`);
@@ -1074,9 +1069,9 @@ function showDex(focus = null) {
     }
   }
   showDialog(`<h2>図鑑 <small>${owned} / ${DEX_SIZE}</small></h2>
-    <div class="dex">${cells.join('')}</div>
-    <div class="dex-detail">${focus ? `${monDetail(s, focus)}<div class="row-btns">${levelBtn(s, focus)}</div>` : '<p class="hint">仲間の魔物を押すと、くわしく出ます。レベルは同じ魔物みんなに効きます。</p>'}</div>`);
-  $('dialog').classList.add('wide');
+    <div class="dex-wrap"><div class="dex">${cells.join('')}</div>
+    <div class="dex-detail">${focus ? `${monDetail(s, focus)}<div class="row-btns">${levelBtn(s, focus)}</div>` : '<p class="hint">仲間の魔物を押すと、ここにくわしく出ます。レベルは同じ魔物みんなに効きます。</p>'}</div></div>`);
+  $('dialog').classList.add('wide', 'dex-dlg');
   for (const b of $('dialog').querySelectorAll('.dex-cell[data-k]')) b.addEventListener('click', () => showDex(b.dataset.k));
   $('dialog').querySelector('[data-act="level"]')?.addEventListener('click', (e) => { if (app.act((st) => S.levelUp(st, e.currentTarget.dataset.k))) { play('level'); showDex(focus); } });
   $('dialog').querySelector('[data-act="levelmax"]')?.addEventListener('click', (e) => { levelMax(e.currentTarget.dataset.k); showDex(focus); });
@@ -1084,6 +1079,14 @@ function showDex(focus = null) {
 
 // 選んでいた物を消す（記録を入れ替えた時）
 function clearPicks() { app.sel = -1; app.selInv = null; app.hoverInv = null; app.routeKey = ''; app.paint = null; }
+
+// ---- 遊び方と用語集：左で項目を選ぶと、右に図と短い説明 ----
+function showHelp(id = app.helpId) {
+  showDialog('<h2>遊び方と用語集</h2><div id="help-root"></div>');
+  $('dialog').classList.add('help-dlg');
+  const pick = (x) => { app.helpId = x; play('click'); mountHelp($('help-root'), app.s, x, pick); };
+  mountHelp($('help-root'), app.s, id, pick);
+}
 
 // ---- お知らせ ----
 
@@ -1146,6 +1149,7 @@ function showWelcome() {
 function showHowto() {
   showDialog(`<img class="dlg-face" src="${spriteUrl('clerk:true', clerkSprite(true))}" alt="" draggable="false"><h2>新米魔王さま、ようこそ</h2>
     <p>冒険者を驚かせて、目を回して帰ってもらう迷宮です。驚きが魔力になります。</p>
+    <div class="howto-fig">${figure('cycle').html}</div>
     <ol class="howto">
       <li>岩をなぞって床を敷き、道を曲げて長くします。</li>
       <li>魔物を道のそばに置きます。届く所を通る間、何度も驚かせます。</li>
@@ -1153,7 +1157,8 @@ function showHowto() {
       <li>左上の「次の節目」が目標です。押すと道のりが出ます。</li>
       <li>「宣伝する」で冒険者がたくさん来る区切りを始め、「小窓で見る」で右下に小窓を出して仕事へ。</li>
     </ol>
-    <p class="hint">${pipSupported ? '小窓では、魔王の一声と落とし物を押せます。このタブを閉じると小窓も閉じます。' : 'このブラウザでは小窓が使えません。Chrome か Edge なら右下の小窓で眺められます。'}</p>`, [{ label: 'はじめる', primary: true }]);
+    <p class="hint">${pipSupported ? '小窓では、魔王の一声と落とし物を押せます。このタブを閉じると小窓も閉じます。' : 'このブラウザでは小窓が使えません。Chrome か Edge なら右下の小窓で眺められます。'}　くわしくは右上の「？」（遊び方と用語集）。</p>`, [{ label: 'はじめる', primary: true }]);
+  $('dialog').classList.add('wide');
 }
 
 function showSettings() {
