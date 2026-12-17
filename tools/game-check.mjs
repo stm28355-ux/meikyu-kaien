@@ -64,8 +64,11 @@ try {
     if (m.method === 'Runtime.exceptionThrown') console.log('  [error]', m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
   });
   ok('ゲームが動き出す', await waitTrue(tab, 'window.__mk && __mk.active'));
-  await clickSel(tab, '#dialog .btn.primary'); // ようこそ
-  await sleep(300);
+  // ようこそ（第1話の場面と遊び方）：閉じるまで押す
+  for (let i = 0; i < 12 && !(await tab.evaluate("document.getElementById('overlay').hidden")); i++) {
+    await clickSel(tab, '#dialog .btn.primary');
+    await sleep(250);
+  }
   // 小窓を開く（本物のクリック）
   await clickSel(tab, '#pip-open');
   await sleep(1200);

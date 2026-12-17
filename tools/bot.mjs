@@ -3,7 +3,7 @@
 // 遊び方：決まった時刻にタブを開き、召喚して、道をのばし、魔物を置き、宣伝を始め、ときどき組み直し、閉じる
 import * as S from '../src/core/sim.js';
 import {
-  MONSTERS, MONSTER_IDS, MAX_RANK, gachaPrice, STAR_PCT, REACH, FAME_STEPS,
+  MONSTERS, MONSTER_IDS, MAX_RANK, gachaPrice, STAR_PCT, REACH, FAME_STEPS, STANCE_IDS, stanceOpen, HEROES,
 } from '../src/core/data.js';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? Number(process.argv[i + 1]) : d; };
@@ -57,7 +57,15 @@ function coverScore(s, k, c) {
 function build(s) {
   S.openBag(s);
   if (S.shoutReady(s)) S.shout(s);
+  // レベル：置いている魔物のうち、魔力の 1/4 までで上がる物は先に上げる
+  for (let g = 0; g < 400; g++) {
+    const kinds = [...new Set(s.mons.filter(Boolean).map((it) => it.k))].filter((k) => s.dex[k].lv < 30);
+    kinds.sort((a, b) => S.levelCost(s, a) - S.levelCost(s, b));
+    if (!kinds.length || S.levelCost(s, kinds[0]) > s.magic / 4) break;
+    S.levelUp(s, kinds[0]);
+  }
   // 召喚：札は全部。魔力は道の分を残して10回ずつ
+  while (s.tickets >= 10) S.gacha(s, 'ticket10');
   while (s.tickets > 0) S.gacha(s, 'ticket');
   const target = targetPath(s);
   const missing = [...target].filter((c) => !s.floor[c]).length;
@@ -90,6 +98,20 @@ function build(s) {
     if (weak >= 0 && power(s.mons[weak]) < power(it) && S.canPut(s, it.k, weak)) { S.place(s, 0, weak); s.inv.sort((a, b) => power(b) - power(a)); continue; }
     break;
   }
+  // あまり：置いている魔物がみんな★3なら、手持ちの同じ魔物を食べさせる
+  for (const k of new Set(s.mons.filter(Boolean).map((it) => it.k))) {
+    if (s.mons.some((it) => it && it.k === k && it.r < MAX_RANK)) continue;
+    for (let r = 1; r <= MAX_RANK; r++) while (S.canFeed(s, k, r)) S.feed(s, k, r);
+  }
+  // 作戦：次の一団の見込みがいちばん大きい作戦
+  let bestSt = null, bestV = -1;
+  const types = [...new Set(S.nextLineup(s).map((m) => m.type))];
+  for (const id of [null, ...STANCE_IDS.filter((x) => stanceOpen(x, s.rank))]) {
+    s.stance = id;
+    const v = types.reduce((a, ty) => a + S.traceHero(s, ty, { rule: HEROES[ty].route === 'follow' ? 'straight' : null }).total, 0);
+    if (v > bestV) { bestV = v; bestSt = id; }
+  }
+  s.stance = bestSt;
   // レベル：置いている魔物のうち安い順に
   for (let g = 0; g < 200; g++) {
     const kinds = [...new Set(s.mons.filter(Boolean).map((it) => it.k))];
@@ -128,7 +150,7 @@ for (let day = 0; day < DAYS; day++) {
     '★2+': mons.filter((m) => m.r > 1).length, 平均Lv: (Object.values(s.dex).reduce((a, d) => a + d.lv, 0) / Object.keys(s.dex).length).toFixed(1),
     床: S.floorCount(s), 道: tr.cells.length, 見込み: tr.total, 元気: hp,
     一団: s.stats.parties, 目を回した: s.stats.dizzy, '率%': Math.round((s.stats.dizzy / Math.max(1, s.stats.heroes)) * 100),
-    魔力合計: s.stats.magicTotal, 大物: s.stats.bosses, 最大連鎖: s.stats.maxCombo, 召喚: s.pulls,
+    魔力合計: s.stats.magicTotal, 大物: s.stats.bosses, 最大連鎖: s.stats.maxCombo, 召喚: s.pulls, 作戦: s.stance || '-',
   });
 }
 if (!quiet) console.table(rows);

@@ -63,7 +63,8 @@ export const RARITY = {
 };
 
 // 魔物。pow は ★1・Lv1 の1回の驚き、every は同じ勇者をまた驚かせるまでの刻み。
-// applies は勇者に付ける状態、likes は好物の状態（驚き2倍）。tier はその評判から召喚に出る。boss は大物の当たりだけ
+// applies は勇者に付ける状態、likes は好物の状態（驚き2倍）。tier はその評判から召喚に出る。boss は大物の当たりだけ。
+// cheer は「おうえん」：届く所にいる仲間の魔物の驚きを +cheer%（重なると足す）
 export const MONSTERS = {
   // 評判1
   slime:   { name: 'スライム',     fam: 'puru',  rar: 1, reach: 'near', pow: 3,  every: 8,  applies: 'sticky', likes: ['stuck'],           tier: 1 },
@@ -85,29 +86,65 @@ export const MONSTERS = {
   frog:    { name: 'カエル',       fam: 'kemo',  rar: 1, reach: 'near', pow: 3,  every: 10, applies: 'wet',    likes: ['sticky'],          tier: 2 },
   icicle:  { name: 'つらら',       fam: 'mono',  rar: 2, reach: 'step', pow: 8,  every: 24, applies: 'stuck',  likes: ['wet'],             tier: 2 },
   lamp:    { name: 'まほうランプ', fam: 'hono',  rar: 2, reach: 'wide', pow: 3,  every: 12, applies: 'spun',   likes: ['dark'],            tier: 2 },
-  // 大物の当たり（金）。追い返した順に仲間になる
-  golem:   { name: 'ゴーレム',     fam: 'mono',  rar: 3, reach: 'ring', pow: 8,  every: 14, applies: 'stuck',  likes: ['spun'],            boss: 1 },
-  vampire: { name: 'きゅうけつき', fam: 'obake', rar: 3, reach: 'wide', pow: 5,  every: 10, applies: 'dark',   likes: ['stuck', 'sticky'], boss: 2 },
+  // 評判3
+  puddle:  { name: 'みずたまり',   fam: 'puru',  rar: 1, reach: 'step', pow: 3,  every: 8,  applies: 'wet',    likes: [],                  tier: 3 },
+  snail:   { name: 'でんでん',     fam: 'puru',  rar: 1, reach: 'near', pow: 2,  every: 6,  applies: 'sticky', likes: [],                  tier: 3 },
+  imp:     { name: 'チアこあくま', fam: 'hane',  rar: 2, reach: 'ring', pow: 1,  every: 10, applies: null,     likes: [],                  tier: 3, cheer: 25 },
+  flytrap: { name: 'ぱっくん花',   fam: 'kemo',  rar: 2, reach: 'step', pow: 9,  every: 24, applies: 'stuck',  likes: ['wet'],             tier: 3 },
+  // 評判4
+  owl:     { name: 'フクロウ',     fam: 'hane',  rar: 1, reach: 'line', pow: 3,  every: 9,  applies: null,     likes: ['dark'],            tier: 4 },
+  wolf:    { name: 'こおおかみ',   fam: 'kemo',  rar: 1, reach: 'near', pow: 5,  every: 10, applies: null,     likes: ['stuck'],           tier: 4 },
+  pumpkin: { name: 'かぼちゃ',     fam: 'obake', rar: 2, reach: 'ring', pow: 4,  every: 12, applies: 'dark',   likes: ['spun'],            tier: 4 },
+  mimic:   { name: 'ミミック',     fam: 'mono',  rar: 3, reach: 'step', pow: 16, every: 28, applies: null,     likes: ['stuck', 'dark'],   tier: 4 },
+  // 評判5
+  shade:   { name: 'かげだまり',   fam: 'obake', rar: 1, reach: 'step', pow: 5,  every: 14, applies: 'dark',   likes: [],                  tier: 5 },
+  mole:    { name: 'もぐら',       fam: 'kemo',  rar: 1, reach: 'near', pow: 4,  every: 8,  applies: null,     likes: ['sticky'],          tier: 5 },
+  jelly:   { name: 'ふわクラゲ',   fam: 'puru',  rar: 2, reach: 'wide', pow: 3,  every: 10, applies: 'spun',   likes: ['wet'],             tier: 5 },
+
+  // 評判6
+  witch:   { name: '見習い魔女',   fam: 'hono',  rar: 3, reach: 'line', pow: 7,  every: 12, applies: null,     likes: ['dark', 'sticky'],  tier: 6 },
+  gargoyle:{ name: 'ガーゴイル',   fam: 'mono',  rar: 1, reach: 'line', pow: 6,  every: 14, applies: 'stuck',  likes: ['spun'],            tier: 6 },
+  cushion: { name: 'ぶーぶー床',   fam: 'mono',  rar: 2, reach: 'step', pow: 11, every: 20, applies: 'spun',   likes: ['sticky'],          tier: 6 },
+
+  // 評判7
+  cloud:   { name: 'かみなり雲',   fam: 'hane',  rar: 1, reach: 'wide', pow: 4,  every: 10, applies: 'wet',    likes: ['wet'],             tier: 7 },
+  hotfloor:{ name: 'あちち床',     fam: 'hono',  rar: 2, reach: 'step', pow: 12, every: 18, applies: null,     likes: ['wet', 'stuck'],    tier: 7 },
+  // 評判8・9
+  choir:   { name: 'おばけ合唱団', fam: 'obake', rar: 3, reach: 'wide', pow: 2,  every: 12, applies: null,     likes: [],                  tier: 8, cheer: 40 },
+  yeti:    { name: 'ゆきんこ',     fam: 'kemo',  rar: 3, reach: 'ring', pow: 8,  every: 14, applies: 'sticky', likes: ['wet'],             tier: 9 },
+  // 大物の当たり（金）。boss の順に、その評判（tier）になってから大物を追い返すと仲間になる
+  golem:   { name: 'ゴーレム',     fam: 'mono',  rar: 3, reach: 'ring', pow: 8,  every: 14, applies: 'stuck',  likes: ['spun'],            boss: 1, tier: 1 },
+  vampire: { name: 'きゅうけつき', fam: 'obake', rar: 3, reach: 'wide', pow: 5,  every: 10, applies: 'dark',   likes: ['stuck', 'sticky'], boss: 2, tier: 3 },
+  kingslime:{ name: 'キングスライム', fam: 'puru', rar: 3, reach: 'ring', pow: 9, every: 8,  applies: 'sticky', likes: ['stuck'],           boss: 3, tier: 4 },
+  octo:    { name: '大だこ',       fam: 'kemo',  rar: 3, reach: 'wide', pow: 7,  every: 10, applies: 'dark',   likes: ['wet'],             boss: 4, tier: 6 },
+  lich:    { name: 'リッチ',       fam: 'obake', rar: 3, reach: 'line', pow: 12, every: 12, applies: 'spun',   likes: ['dark'],            boss: 5, tier: 8 },
+  dragon:  { name: '大ドラゴン',   fam: 'hono',  rar: 3, reach: 'wide', pow: 14, every: 12, applies: null,     likes: ['sticky', 'stuck', 'wet'], boss: 6, tier: 9 },
 };
 export const MONSTER_IDS = Object.keys(MONSTERS);
 export const BOSS_REWARDS = MONSTER_IDS.filter((k) => MONSTERS[k].boss).sort((a, b) => MONSTERS[a].boss - MONSTERS[b].boss);
-export const DEX_SIZE = 42; // 図鑑の数（工程4 で 42 にそろえる）
+export const DEX_SIZE = 42; // 図鑑の数
 
 export const MAX_RANK = 3;    // 段（★）
 export const MERGE_COUNT = 3; // 同じ物（同じ段）を3つ重ねると必ず1段上がる
 export const STAR_PCT = [100, 200, 350];
 export const LV_MAX = 30;
+export const FEED_LV = [1, 3, 9]; // あまりを食べさせると上がるレベル（★1・★2・★3）
 export const lvPct = (lv) => 100 + 20 * (lv - 1);
 export function lvCost(k, lv) {
   return Math.round((300 * RARITY[MONSTERS[k].rar].lvMul / 100) * 1.5 ** (lv - 1));
 }
 
-// 勇者。route は分かれ道の選び方（運なし）。weak は苦手（驚き2倍）、tough は平気（半分）のなかま
+// 勇者。route は分かれ道の選び方（運なし）。weak は苦手（驚き2倍）、tough は平気（半分）のなかま。
+// immune は付かない状態。rank はその評判から来る
 export const HEROES = {
-  fighter: { name: '剣士',     hp: 120, route: 'straight', weak: 'obake', tough: 'puru',  rank: 1 },
-  thief:   { name: '盗賊',     hp: 80,  route: 'explore',  weak: 'hane',  tough: 'mono',  rank: 1 },
-  mage:    { name: '魔法使い', hp: 70,  route: 'monster',  weak: 'kemo',  tough: 'hono',  rank: 1 },
-  priest:  { name: '僧侶',     hp: 95,  route: 'follow',   weak: 'mono',  tough: 'obake', rank: 1 },
+  fighter: { name: '剣士',     hp: 120, route: 'straight', weak: 'obake', tough: 'puru',  immune: [],         rank: 1 },
+  thief:   { name: '盗賊',     hp: 80,  route: 'explore',  weak: 'hane',  tough: 'mono',  immune: [],         rank: 1 },
+  mage:    { name: '魔法使い', hp: 70,  route: 'monster',  weak: 'kemo',  tough: 'hono',  immune: [],         rank: 1 },
+  priest:  { name: '僧侶',     hp: 95,  route: 'follow',   weak: 'mono',  tough: 'obake', immune: [],         rank: 1 },
+  knight:  { name: '騎士',     hp: 150, route: 'straight', weak: 'hono',  tough: 'hane',  immune: ['spun'],   rank: 3 },
+  monk:    { name: '武闘家',   hp: 110, route: 'avoid',    weak: 'puru',  tough: 'kemo',  immune: ['stuck'],  rank: 5 },
+  hunter:  { name: '狩人',     hp: 100, route: 'monster',  weak: 'obake', tough: 'mono',  immune: ['dark'],   rank: 7 },
+  brave:   { name: '勇者',     hp: 160, route: 'straight', weak: 'hane',  tough: 'hono',  immune: ['sticky'], rank: 8 },
 };
 export const HERO_IDS = Object.keys(HEROES);
 
@@ -116,42 +153,97 @@ export const ROUTES = {
   explore:  'まだ歩いていない道を、遠い方から寄り道する（行き止まりは戻る）',
   monster:  'まだ会っていない魔物のそばへ寄る',
   follow:   '前の仲間と同じ選び方をする',
+  avoid:    'まだ歩いていない道のうち、魔物の届く数がいちばん少ない方へ',
 };
 
 // 作戦：変えるまで続く。どれか1つ
 export const STANCES = {
   hide:     { name: '物かげから', text: '魔物ごとに、勇者への最初の驚きが3倍' },
-  together: { name: 'たたみかけ', text: '連鎖1つの上乗せが +20%（ふだん +10%）' },
+  together: { name: 'たたみかけ', text: '連鎖1つの上乗せが +10%（ふだん +5%）' },
   lord:     { name: '魔王の出番', text: '魔王の部屋の驚きが5倍、魔王の一声が2倍の速さでたまる' },
+  boss:     { name: '大物ねらい', text: '大物への驚きが3倍（ふつうの勇者には半分）', rank: 3 },
+  slow:     { name: 'じっくり',   text: '状態が2倍長く続き、好物の驚きが3倍（ふだん2倍）', rank: 6 },
 };
 export const STANCE_IDS = Object.keys(STANCES);
+export const stanceOpen = (id, rank) => (STANCES[id].rank || 1) <= rank;
 
 export const THRONE_PCT = 10;      // 魔王の部屋に着いた勇者の驚き（元気の%）
 export const SHOUT_FULL = 400;     // 魔王の一声がたまる驚きの回数
 export const SHOUT_PCT = 30;       // 一声で、中の勇者みんなが元気の30%分驚く（大物は10%）
 export const BOSS_EVERY = 10;      // 10組ごとに大物（予告する）
-export const BOSS_HP = 8;          // 大物の元気は、ふつうの (8 + 4×追い返した大物の数) 倍
+export const BOSS_HP = 6;          // 大物の元気は、ふつうの6倍（評判で上がる。追い返した数では上げない）
 export const DIZZY_PCT = 50;       // 目を回したおまけは元気の半分（大物は元気と同じ）
 export const BOSS_DIZZY_PCT = 100;
 
 // 落とし物：目を回した勇者の何人めごとに落とすか。5つめごとに召喚の札、ほかは魔力の袋
 export const DROP_EVERY = 6;
+export const DROP_TICKET = 50;     // 50個めごとの落とし物は召喚の札
 export const DROP_LIFE = 300;      // 30秒で消えて、袋（タブに戻ると入る）へ
 export const DROP_BAG = 5;         // 魔力の袋は勇者の元気の5倍
 export const PICK_SHOUT = 20;      // 拾うと、一声が少したまる
 
 // 評判：目を回した勇者の数（大物は10）。上がると一団が大きく、勇者が強くなり、召喚に出る魔物が増える
-export const FAME_STEPS = [0, 30, 500, 3000, 10000, 25000, 50000, 90000, 150000, 240000];
+export const FAME_STEPS = [0, 30, 500, 3000, 10000, 25000, 50000, 90000, 150000, 200000];
 export const RANK_MAX = FAME_STEPS.length;
 export const partySize = (rank) => Math.min(12, 3 + rank);
 export const placeCap = (rank) => 6 + 2 * rank; // 置ける魔物の数
-export const hpPct = (rank) => Math.round(100 * 1.8 ** (rank - 1));
+export const hpPct = (rank) => Math.round(100 * 1.6 ** (rank - 1));
+// 節目：評判が上がるたびの短い場面。話すのは魔王（lord）と番頭のホネ（clerk）。
+// 開く物（魔物・勇者・作戦・広さ・置ける数）は表から数えて道のりに出す
+export const CHAPTERS = [
+  { title: '開園', lines: [
+    ['clerk', '魔王さま。先代さまから継いだこの迷宮、勇者がひとりも来ませぬ'],
+    ['lord', 'こわがられてるのかな……。そうだ、驚かせて楽しんでもらう「アトラクション」にしよう！'],
+    ['clerk', '目を回して帰った勇者は、口コミを広めてくれましょう。評判が上がれば、仲間も増えますぞ'],
+  ] },
+  { title: 'はじめての口コミ', lines: [
+    ['clerk', '「目が回って最高だった」と、酒場で口コミが立っておりますぞ！'],
+    ['lord', 'やった！ 新しい魔物も呼べるようになったね'],
+  ] },
+  { title: '行列のできる迷宮', lines: [
+    ['clerk', '入口に行列が……。よろいの騎士さままで並んでおります'],
+    ['lord', '騎士はふらふらにならないみたい。組み方を考えなきゃ'],
+    ['clerk', '大物の前だけ「大物ねらい」に切りかえる手もございます'],
+  ] },
+  { title: '増築', lines: [
+    ['clerk', 'お客が増えましたので、迷宮を広げておきました'],
+    ['lord', '床を敷けるところが増えた！ もっと長い道にしよう'],
+  ] },
+  { title: '迷宮ガイドにのる', lines: [
+    ['clerk', '「大陸の迷宮ガイド」に載りました。武闘家どのが読んで来られるそうで'],
+    ['lord', '武闘家は、魔物の少ない道を選ぶんだって。分かれ道に気をつけよう'],
+  ] },
+  { title: '遠足の名所', lines: [
+    ['clerk', '村の学校から、遠足に来たいとお手紙が'],
+    ['lord', 'こわすぎないように……でも、ちゃんと目は回してもらうよ！'],
+    ['clerk', '「じっくり」作戦なら、状態を長く残せますぞ'],
+  ] },
+  { title: '大増築', lines: [
+    ['clerk', 'もう一度広げましょう。森の狩人どのも並んでおります'],
+    ['lord', '狩人は暗いのが平気なんだ。まっくらに頼りすぎないようにしよう'],
+  ] },
+  { title: '勇者さま、来園', lines: [
+    ['clerk', 'た、たいへんです！ 本物の勇者さまが、お休みの日に遊びに来られると！'],
+    ['lord', 'き、緊張する……。右下より失礼します！'],
+  ] },
+  { title: '三つ星の候補', lines: [
+    ['clerk', '冒険者ギルドの調べ役が来ております。三つ星迷宮の候補だとか'],
+    ['lord', 'あとひと息。いちばんの組み方を見せよう'],
+  ] },
+  { title: '一人前の魔王', lines: [
+    ['clerk', '魔王さま！ この迷宮が「三つ星迷宮」に選ばれましたぞ！'],
+    ['lord', 'みんなのおかげだよ。魔物のみんなも、ホネも、ありがとう'],
+    ['clerk', '先代さまも、きっとお喜びです。これで一人前の魔王さまですな'],
+    ['lord', 'これからも、右下より失礼します！'],
+  ] },
+];
+
 // 広さ：評判で広がる（入口は左下、魔王の部屋は右上のまま）
 export const SIZES = [[1, 16, 12], [4, 18, 14], [7, 20, 16]];
 
 // 召喚
-export const GACHA_PRICE = 15000;  // 評判で上がる（勇者の元気と同じ割合）
-export const GACHA10_PRICE = 135000;
+export const GACHA_PRICE = 45000;  // 評判で上がる（勇者の元気と同じ割合）
+export const GACHA10_PRICE = 405000;
 export const gachaPrice = (rank, ten = false) => Math.round(((ten ? GACHA10_PRICE : GACHA_PRICE) * hpPct(rank)) / 1000) * 10;
 export const PITY = 10;            // 10回で、まだいない魔物が必ず1つ
 export const START_MAGIC = 1000;

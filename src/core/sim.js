@@ -6,8 +6,8 @@ import {
   STATUS_TICKS, STUCK_TICKS, SPUN_BACK, COMBO_GAP, COMBO_STEP, COMBO_MAX,
   RATE, PARTY_COST, CLOSED_CAP_MS, AD_DEFAULT,
   REACH, RARITY, MONSTERS, MONSTER_IDS, BOSS_REWARDS, MAX_RANK, MERGE_COUNT, STAR_PCT, LV_MAX, lvPct, lvCost,
-  HEROES, HERO_IDS, STANCES, THRONE_PCT, SHOUT_FULL, SHOUT_PCT, BOSS_EVERY, BOSS_HP, DIZZY_PCT, BOSS_DIZZY_PCT, placeCap, gachaPrice,
-  DROP_EVERY, DROP_LIFE, DROP_BAG, PICK_SHOUT, FAME_STEPS, RANK_MAX, partySize, hpPct, SIZES,
+  HEROES, HERO_IDS, STANCES, stanceOpen, FEED_LV, THRONE_PCT, SHOUT_FULL, SHOUT_PCT, BOSS_EVERY, BOSS_HP, DIZZY_PCT, BOSS_DIZZY_PCT, placeCap, gachaPrice,
+  DROP_EVERY, DROP_TICKET, DROP_LIFE, DROP_BAG, PICK_SHOUT, FAME_STEPS, RANK_MAX, partySize, hpPct, SIZES,
   PITY, START_MAGIC, START_TICKETS, digCost,
 } from './data.js';
 
@@ -61,10 +61,24 @@ function layout(s) {
       cover[y * s.w + x].push(m);
     }
   }
+  // おうえん：応援する魔物の届く所にいる、ほかの魔物の驚きが上がる
+  const boost = new Int16Array(n);
+  for (let m = 0; m < n; m++) {
+    const it = s.mons[m];
+    const pct = it ? MONSTERS[it.k].cheer : 0;
+    if (!pct) continue;
+    const [mx, my] = [m % s.w, Math.floor(m / s.w)];
+    for (const [dx, dy] of REACH[MONSTERS[it.k].reach].cells) {
+      const x = mx + dx, y = my + dy;
+      if (x < 0 || y < 0 || x >= s.w || y >= s.h || (dx === 0 && dy === 0)) continue;
+      const o = y * s.w + x;
+      if (s.mons[o]) boost[o] += pct;
+    }
+  }
   let floors = 0;
   for (let i = 0; i < n; i++) floors += s.floor[i];
   c = {
-    ver: s.ver, w: s.w, cover, floors,
+    ver: s.ver, w: s.w, cover, floors, boost,
     toThrone: bfs(s, throneCell(s)),
     toEntry: bfs(s, entryCell(s)),
   };
@@ -72,6 +86,7 @@ function layout(s) {
   return c;
 }
 export const coverOf = (s, c) => layout(s).cover[c] || [];
+export const boostOf = (s, c) => layout(s).boost[c] || 0;
 export const floorCount = (s) => layout(s).floors;
 export const distToThrone = (s) => layout(s).toThrone;
 
@@ -94,6 +109,7 @@ export function newGame(nowMs, seed = 20261217) {
     fame: 0,
     rank: 1,
     stance: null,
+    chapter: 0,      // 見せた節目の場面（評判の数まで見せる）
     shout: 0,
     meter: PARTY_COST - 40, // 初めの一団はすぐ来る
     partyNo: 0,
@@ -104,7 +120,8 @@ export function newGame(nowMs, seed = 20261217) {
     nextDropId: 0,
     dropNo: 0,
     bag: { magic: 0, tickets: 0, n: 0 },
-    bossCount: 0,
+    bossCount: 0,    // 追い返した大物の数
+    rewardNo: 0,     // もらった大物の当たりの数
     seed: seed >>> 0 || 1,
     pulls: 0,
     sinceNew: 0,
@@ -133,6 +150,9 @@ export function newGame(nowMs, seed = 20261217) {
 
 export function migrate(s) {
   if (!s.bag) s.bag = { magic: 0, tickets: 0, n: 0 };
+  if (s.chapter === undefined) s.chapter = s.rank; // 0.3 の記録：前の場面はとばす
+  if (s.rewardNo === undefined) s.rewardNo = BOSS_REWARDS.filter((k) => s.dex[k]).length;
+  if (s.stance && !STANCES[s.stance]) s.stance = null;
   return s;
 }
 
@@ -142,15 +162,15 @@ const PAT = [[0, 1, 2, 3], [0, 0, 1, 1], [1, 2, 2, 3], [0, 0, 3, 2], [1, 1, 3, 3
 
 export const heroTypes = (rank) => HERO_IDS.filter((k) => HEROES[k].rank <= rank);
 
-export function heroHp(type, rank, boss = false, bossCount = 0) {
+export function heroHp(type, rank, boss = false) {
   const hp = Math.floor((HEROES[type].hp * hpPct(rank)) / 100);
-  return boss ? hp * (BOSS_HP + 4 * bossCount) : hp;
+  return boss ? hp * BOSS_HP : hp;
 }
 
 export const partiesToBoss = (no) => BOSS_EVERY - 1 - (no % BOSS_EVERY);
-export const nextLineup = (s, no = s.partyNo) => lineup(no, s.rank, s.bossCount);
+export const nextLineup = (s, no = s.partyNo) => lineup(no, s.rank);
 
-export function lineup(no, rank = 1, bossCount = 0) {
+export function lineup(no, rank = 1) {
   const types = heroTypes(rank);
   const boss = no % BOSS_EVERY === BOSS_EVERY - 1;
   const n = partySize(rank);
@@ -158,7 +178,7 @@ export function lineup(no, rank = 1, bossCount = 0) {
   for (let i = 0; i < n; i++) {
     const type = types[(PAT[no % PAT.length][i % 4] + Math.floor(i / 4) * 2 + Math.floor(no / PAT.length)) % types.length];
     const isBoss = boss && i === 0;
-    out.push({ type, boss: isBoss, hp: heroHp(type, rank, isBoss, bossCount) });
+    out.push({ type, boss: isBoss, hp: heroHp(type, rank, isBoss) });
   }
   return out;
 }
@@ -275,7 +295,7 @@ const partyOf = (s, h) => s.parties.find((p) => p.no === h.party);
 
 function startParty(s, fx) {
   const no = s.partyNo++;
-  const members = lineup(no, s.rank, s.bossCount);
+  const members = lineup(no, s.rank);
   const p = {
     no, queue: members, spawnIn: 0, left: members.length,
     sum: { heroes: members.length, dizzy: 0, throne: 0, magic: 0, maxCombo: 0, boss: members.some((m) => m.boss), bossDizzy: false },
@@ -391,6 +411,16 @@ function chooseNext(s, h, c) {
     }
     return straight();
   }
+  if (h.rule === 'avoid') {
+    // まだ歩いていない床のうち、魔物の届く数がいちばん少ない方（同じなら近い方）。なければ近道
+    let best = -1, bc = 0;
+    for (const n of nb) {
+      if (h.seen.includes(n) || d[n] < 0) continue;
+      const cn = L.cover[n].length;
+      if (best < 0 || cn < bc || (cn === bc && d[n] < d[best])) { best = n; bc = cn; }
+    }
+    return best >= 0 ? best : straight();
+  }
   if (h.rule === 'monster') {
     // まだ会っていない魔物の届く所のうち、いちばん近い床へ。全部会ったら近道
     const n = s.w * s.h;
@@ -442,8 +472,11 @@ export function surpriseAmount(s, h, it, first, combo) {
   a = Math.floor((a * weak) / 100);
   let liked = 0;
   for (const st of def.likes) if (active(s, h, st)) liked++;
-  a = Math.floor((a * (100 + 100 * liked)) / 100);
+  a = Math.floor((a * (100 + (s.stance === 'slow' ? 200 : 100) * liked)) / 100);
+  const boost = it.c >= 0 ? layout(s).boost[it.c] : 0;
+  if (boost) a = Math.floor((a * (100 + boost)) / 100);
   if (s.stance === 'hide' && first) a *= 3;
+  if (s.stance === 'boss') a = h.boss ? a * 3 : Math.floor(a / 2);
   const stepPct = s.stance === 'together' ? COMBO_STEP * 2 : COMBO_STEP;
   a = Math.floor((a * (100 + stepPct * Math.min(combo - 1, COMBO_MAX))) / 100);
   return { amount: Math.max(1, Math.floor(a / 100)), weak, liked };
@@ -462,11 +495,11 @@ function surprise(s, h, fx) {
     const def = MONSTERS[it.k];
     h.combo = s.tick - h.lastHit <= COMBO_GAP ? h.combo + 1 : 1;
     h.lastHit = s.tick;
-    const { amount, weak, liked } = surpriseAmount(s, h, it, r === undefined, h.combo);
+    const { amount, weak, liked } = surpriseAmount(s, h, { k: it.k, r: it.r, c: m }, r === undefined, h.combo);
     h.ready[m] = s.tick + def.every;
-    if (def.applies) {
+    if (def.applies && !HEROES[h.type].immune.includes(def.applies)) {
       const was = active(s, h, def.applies);
-      h.st[def.applies] = s.tick + STATUS_TICKS;
+      h.st[def.applies] = s.tick + STATUS_TICKS * (s.stance === 'slow' ? 2 : 1);
       if (!was && def.applies === 'stuck') h.stopUntil = s.tick + STUCK_TICKS;
       if (!was && def.applies === 'spun') h.back = SPUN_BACK;
     }
@@ -499,8 +532,8 @@ function dizzy(s, h, fx) {
   // 落とし物
   s.dropNo++;
   if (s.dropNo % DROP_EVERY === 0) {
-    const k = s.dropNo / DROP_EVERY;
-    const d = { id: s.nextDropId++, c: at, t: s.tick, kind: k % 5 === 0 ? 'ticket' : 'bag', amount: k % 5 === 0 ? 1 : h.hpMax * DROP_BAG };
+    const tix = (s.dropNo / DROP_EVERY) % DROP_TICKET === 0;
+    const d = { id: s.nextDropId++, c: at, t: s.tick, kind: tix ? 'ticket' : 'bag', amount: tix ? 1 : h.hpMax * DROP_BAG };
     s.drops.push(d);
     fx?.push({ t: s.tick, kind: 'drop', drop: d.id, c: at, what: d.kind });
   }
@@ -525,15 +558,23 @@ function endParty(s, p, fx) {
   if (p.sum.bossDizzy) {
     s.stats.bosses++;
     s.bossCount++;
-    const k = BOSS_REWARDS[s.bossCount - 1];
-    if (k) { const isNew = !s.dex[k]; addMonster(s, k); p.sum.reward = k; fx?.push({ t: s.tick, kind: 'reward', k, isNew }); }
-    else { s.tickets += 3; p.sum.reward = 'tickets'; fx?.push({ t: s.tick, kind: 'reward', k: null, tickets: 3 }); }
+    const k = nextReward(s);
+    if (k && s.rank >= MONSTERS[k].tier) {
+      s.rewardNo++;
+      const isNew = !s.dex[k];
+      addMonster(s, k);
+      p.sum.reward = k;
+      fx?.push({ t: s.tick, kind: 'reward', k, isNew });
+    } else fx?.push({ t: s.tick, kind: 'bossWin' });
   }
   s.log.unshift({ no: p.no, ...p.sum });
   if (s.log.length > 30) s.log.length = 30;
   s.parties.splice(s.parties.indexOf(p), 1);
   fx?.push({ t: s.tick, kind: 'partyEnd', no: p.no, sum: p.sum });
 }
+
+// 次の大物の当たり（まだなら、開く評判は MONSTERS[k].tier）
+export const nextReward = (s) => BOSS_REWARDS[s.rewardNo] || null;
 
 // ---- 魔王の一声・作戦・落とし物 ----
 
@@ -557,7 +598,7 @@ export function shout(s, fx = null) {
 }
 
 export function setStance(s, id) {
-  if (id !== null && !STANCES[id]) return false;
+  if (id !== null && (!STANCES[id] || !stanceOpen(id, s.rank))) return false;
   s.stance = s.stance === id ? null : id;
   return true;
 }
@@ -718,6 +759,19 @@ export function merge(s, k, r) {
 }
 
 export function levelCost(s, k) { return lvCost(k, s.dex[k]?.lv || 1); }
+// あまりを食べさせる：手持ちの1つ（★1・★2・★3）を消して、レベルが 1・3・9 上がる（重ねた数と同じ）
+export function canFeed(s, k, r) {
+  return !!s.dex[k] && s.dex[k].lv < LV_MAX && s.inv.some((x) => x.k === k && x.r === r);
+}
+export function feed(s, k, r) {
+  if (!canFeed(s, k, r)) return false;
+  const i = s.inv.findIndex((x) => x.k === k && x.r === r);
+  s.inv.splice(i, 1);
+  s.dex[k].lv = Math.min(LV_MAX, s.dex[k].lv + FEED_LV[r - 1]);
+  s.ver++;
+  return true;
+}
+
 export function levelUp(s, k) {
   const d = s.dex[k];
   if (!d || d.lv >= LV_MAX) return false;

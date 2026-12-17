@@ -1,6 +1,6 @@
 // ダンジョンの絵。タブと小窓が同じ関数で描く。1マス16ドット。
 // 1ドット = 画面の点の整数倍（12/16：点に合わせる）。小窓は1倍、タブは窓に合う整数倍。
-import { heroPos, heroCell, entryCell, throneCell, ENTRANCE, THRONE } from '../core/sim.js';
+import { heroPos, heroCell, entryCell, throneCell, boostOf, ENTRANCE, THRONE } from '../core/sim.js';
 import { MONSTERS, STATUS, STATUS_IDS, REACH } from '../core/data.js';
 import { monSprite, heroSprite, lordSprite, starSprite, dropSprite } from './sprites.js';
 
@@ -136,6 +136,7 @@ export function render(cv, s, o = {}) {
     g.drawImage(monSprite(it.k), x - 1, y - 1 + dy);
     g.globalAlpha = 1;
     if (it.r > 1) drawStars(g, x, y, it.r);
+    if (boostOf(s, c)) drawNote(g, x, y + dy, tick + c * 3);
   }
   if (o.ghost && o.ghost.c >= 0) {
     const [x, y] = tileXY(s, o.ghost.c);
@@ -163,6 +164,14 @@ export function render(cv, s, o = {}) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   drawFx(g, s, fx, now, ox * scale, oy * scale, scale, o.small);
   return { scale, ox: ox * scale, oy: oy * scale, md };
+}
+
+// おうえんされている魔物の音符
+function drawNote(g, x, y, tick) {
+  const b = (tick >> 3) & 1;
+  const nx = x, ny = y - 1 - b;
+  g.fillStyle = '#1c1430'; g.fillRect(nx - 1, ny - 1, 6, 7);
+  g.fillStyle = '#ff8fd0'; g.fillRect(nx + 2, ny, 1, 4); g.fillRect(nx + 3, ny, 1, 1); g.fillRect(nx, ny + 3, 3, 2);
 }
 
 function drawStars(g, x, y, r) {

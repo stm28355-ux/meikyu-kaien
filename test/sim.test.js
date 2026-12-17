@@ -1,10 +1,12 @@
 // 心臓部のテスト（作り直し版）。まとめて計算しても同じ・12時間で止まる・3段の速さ・顔ぶれ・必ず帰る・
-// 道の選び方・届く所と間・好物と連鎖・掘る／埋める・置ける所・重ねる・召喚・広がる・一声・落とし物・見込み
+// 道の選び方・届く所と間・好物と連鎖・掘る／埋める・置ける所・重ねる・召喚・広がる・一声・落とし物・見込み・
+// 中身の数・おうえん・作戦・付かない状態・武闘家の道・食べさせる
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from '../src/core/sim.js';
 import {
   PARTY_COST, RATE, BOSS_EVERY, MONSTERS, PITY, SHOUT_FULL, DROP_LIFE, partySize, MOVE, COMBO_GAP, START_TICKETS, placeCap,
+  DEX_SIZE, BOSS_REWARDS, HEROES, STANCES, CHAPTERS, RANK_MAX, HERO_IDS,
 } from '../src/core/data.js';
 
 const T0 = 1_700_000_000_000;
@@ -305,3 +307,105 @@ test('見込みは、本当に歩いた勇者と同じ', () => {
   assert.equal(mine.reduce((a, e) => a + e.amount, 0), tr.total);
   assert.equal(fx.some((e) => e.id === 0 && e.kind === 'dizzy'), tr.end === 'dizzy');
 });
+
+test('中身の数：魔物42（踏ませる魔物12・大物の当たり6）・勇者8・作戦5・節目は評判の数', () => {
+  const ids = Object.keys(MONSTERS);
+  assert.equal(ids.length, DEX_SIZE);
+  assert.equal(ids.filter((k) => MONSTERS[k].reach === 'step').length, 12);
+  assert.equal(BOSS_REWARDS.length, 6);
+  assert.equal(Object.keys(HEROES).length, 8);
+  assert.equal(Object.keys(STANCES).length, 5);
+  assert.equal(CHAPTERS.length, RANK_MAX);
+  for (const k of ids) assert.ok(MONSTERS[k].tier >= 1 && MONSTERS[k].tier < RANK_MAX, `${k} は評判${RANK_MAX - 1}までに開く`);
+  // 評判8では8種類の勇者が来る
+  const seen = new Set();
+  for (let no = 0; no < 40; no++) for (const m of S.lineup(no, 8)) seen.add(m.type);
+  assert.equal(seen.size, 8);
+});
+
+test('おうえん：応援する魔物の届く所にいる仲間は驚きが上がる（重なると足す）', () => {
+  const s = maze([LINE], [['slime', 2, 5, 3]]);
+  s.dex.slime.lv = 11;
+  const c = S.cellAt(s, 2, 5);
+  const h = { type: 'thief', st: {}, boss: false };
+  const base = S.surpriseAmount(s, h, { k: 'slime', r: 3, c }, false, 1).amount;
+  s.mons[S.cellAt(s, 3, 5)] = { k: 'imp', r: 1 }; s.dex.imp = { lv: 1, got: 1 }; s.ver++;
+  assert.equal(S.boostOf(s, c), 25);
+  assert.equal(S.boostOf(s, S.cellAt(s, 3, 5)), 0, '自分はおうえんしない');
+  const up = S.surpriseAmount(s, h, { k: 'slime', r: 3, c }, false, 1).amount;
+  assert.ok(Math.abs(up - base * 1.25) <= 1, `+25% (${base} → ${up})`);
+  s.mons[S.cellAt(s, 3, 4)] = { k: 'imp', r: 1 }; s.ver++;
+  assert.equal(S.boostOf(s, c), 50, '重なると足す');
+});
+
+test('作戦：大物ねらい（大物3倍・ふつう半分）、じっくり（好物3倍・状態が長い）。開く評判までは選べない', () => {
+  const s = maze([LINE], [['slime', 2, 5]]);
+  s.dex.slime.lv = 11;
+  const it = { k: 'slime', r: 3, c: S.cellAt(s, 2, 5) };
+  const norm = { type: 'thief', st: {}, boss: false }, boss = { type: 'thief', st: {}, boss: true };
+  const a = S.surpriseAmount(s, norm, it, false, 1).amount;
+  assert.equal(S.setStance(s, 'boss'), false, '評判1では大物ねらいはまだ');
+  s.rank = 3;
+  assert.ok(S.setStance(s, 'boss'));
+  const near = (x, y, msg) => assert.ok(Math.abs(x - y) <= 2, `${msg} (${x} と ${y})`);
+  near(S.surpriseAmount(s, boss, it, false, 1).amount, a * 3, '大物は3倍');
+  near(S.surpriseAmount(s, norm, it, false, 1).amount, a / 2, 'ふつうは半分');
+  assert.equal(S.setStance(s, 'slow'), false, '評判3ではじっくりはまだ');
+  s.rank = 6;
+  assert.ok(S.setStance(s, 'slow'));
+  s.tick = 100;
+  const stuck = { type: 'thief', st: { stuck: 999 }, boss: false };
+  near(S.surpriseAmount(s, stuck, it, false, 1).amount, a * 3, '好物1つで3倍');
+});
+
+test('付かない状態：騎士はふらふらにならない（戻らない）', () => {
+  const s = maze([LINE], [['spin', 1, 8]]);
+  s.rank = 3;
+  const f = S.traceHero(s, 'fighter');
+  const k = S.traceHero(s, 'knight');
+  assert.ok(f.cells.length > k.cells.length, `剣士は戻る (${f.cells.length} > ${k.cells.length})`);
+  assert.equal(k.cells.length, new Set(k.cells).size, '騎士は同じマスを2度歩かない');
+});
+
+test('武闘家は、魔物の届く数が少ない分かれ道を選ぶ', () => {
+  // 入口から上の道（左）と右の道（下）の2つで魔王の部屋へ。上の道の入口に魔物
+  const s = maze([LINE, [[1, 11], [14, 11], [14, 0]]], [['shroom', 0, 9]]);
+  const right = S.cellAt(s, 14, 11);
+  assert.ok(!S.traceHero(s, 'fighter').cells.includes(right), '剣士は上の道');
+  const m = S.traceHero(s, 'monk');
+  assert.ok(m.cells.includes(right), '武闘家は魔物のいない右の道');
+  assert.equal(m.cells[m.cells.length - 1], S.throneCell(s));
+});
+
+test('あまりを食べさせると、レベルが上がる（★1で1、★2で3）', () => {
+  const s = maze([LINE]);
+  s.dex.slime = { lv: 1, got: 3 };
+  s.inv = [{ k: 'slime', r: 1 }, { k: 'slime', r: 2 }, { k: 'bat', r: 1 }];
+  assert.ok(S.feed(s, 'slime', 1));
+  assert.equal(s.dex.slime.lv, 2);
+  assert.ok(S.feed(s, 'slime', 2));
+  assert.equal(s.dex.slime.lv, 5);
+  assert.equal(S.feed(s, 'slime', 1), false, 'もう手持ちにない');
+  assert.deepEqual(s.inv, [{ k: 'bat', r: 1 }]);
+});
+
+test('評判8の勇者（8種類）も、どの組み方でも必ず帰る', () => {
+  const layouts = [
+    maze([LINE, [[1, 6], [8, 6], [8, 9]], [[1, 3], [5, 3]], [[1, 11], [14, 11], [14, 0]]], [['pit', 8, 9], ['spin', 5, 3], ['spin', 1, 5], ['slime', 2, 4], ['jackbox', 3, 0], ['imp', 2, 6], ['shroom', 0, 9]]),
+    maze([[[1, 11], [1, 9], [12, 9], [12, 7], [2, 7], [2, 5], [12, 5], [12, 3], [2, 3], [2, 1], [14, 1], [14, 0]]],
+      [['spin', 6, 9], ['cushion', 6, 7], ['goo', 6, 5], ['icicle', 6, 3], ['ghost', 7, 6], ['flytrap', 7, 5]]),
+  ];
+  for (const s of layouts) {
+    s.rank = 8;
+    S.startAd(s, T0, 50);
+    S.advance(s, T0 + 30 * MIN);
+    const types = new Set(s.log.flatMap(() => []));
+    void types;
+    assert.ok(s.stats.heroes > 50);
+    s.meter = -1e12;
+    S.advance(s, s.clockMs + 20 * MIN);
+    assert.equal(s.heroes.length, 0, '中に残っている勇者がいない');
+  }
+  void HERO_IDS;
+});
+

@@ -16,7 +16,7 @@
     <div class="res">
       <div class="magic" title="魔力：勇者を驚かせるとたまる。床・レベル・召喚に使う"><span class="ico-magic"></span><b id="magic">0</b></div>
       <div class="tix" title="召喚の札：1枚で1回呼べる"><i class="ico-ticket"></i><b id="tickets">0</b></div>
-      <div class="fame" id="fame"><b id="rank">評判 1</b><span class="fame-bar"><i id="fame-bar"></i></span></div>
+      <div class="fame" id="fame" role="button" tabindex="0"><b id="rank">評判 1</b><span class="fame-bar"><i id="fame-bar"></i></span></div>
     </div>
     <div class="ad" id="ad">
       <div class="ring" id="ring" title="宣伝の残り"><svg viewBox="0 0 44 44"><circle class="ring-bg" cx="22" cy="22" r="18"/><circle class="ring-fg" cx="22" cy="22" r="18"/></svg><b class="ring-text"></b></div>
@@ -34,6 +34,7 @@
   <main id="main">
     <section id="stage">
       <canvas id="map"></canvas>
+      <button id="goal" title="道のり：評判ごとの節目と、そこで開く物"></button>
       <div id="stage-note"></div>
       <div id="map-hint"></div>
     </section>
