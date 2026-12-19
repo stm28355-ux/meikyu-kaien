@@ -5,7 +5,7 @@ import {
   MONSTERS, HEROES, HERO_IDS, ROUTES, STATUS, STATUS_IDS, REACH, FAMILY, STANCES, STANCE_IDS, RARITY,
   COMBO_STEP, COMBO_GAP, COMBO_MAX, STAR_PCT, lvPct, STATUS_TICKS, SHOUT_PCT, SHOUT_FULL, PITY, RANK_MAX, FEED_LV,
   BOSS_REWARDS, BOSS_EVERY, BOSS_HP, DIZZY_PCT, DROP_EVERY, DROP_TICKET, DROP_LIFE, RATE, AD_LENGTHS,
-  CHAPTERS, SIZES, gachaPrice, LV_MAX,
+  CHAPTERS, SIZES, gachaPrice, GACHA_CAP, LV_MAX,
 } from '../core/data.js';
 import { monSprite, monShadow, heroSprite, lordSprite, clerkSprite, dropSprite, spriteUrl } from './sprites.js';
 import { render } from './scene.js';
@@ -137,7 +137,7 @@ const FIG = {
   drops: () => `<div class="fig-col"><div class="fig-line big">${img('drop:bag', dropSprite('bag'), 'xl')}<small>魔力の袋</small>${img('drop:ticket', dropSprite('ticket'), 'xl')}<small>召喚の札（${DROP_TICKET}個に1つ）</small></div>
     <p class="hint">目を回した冒険者の${DROP_EVERY}人めごとに落とす。押すとすぐ入り、一声が少したまる。${DROP_LIFE / 10}秒で袋に入り、あとで入る（なくならない）。</p></div>`,
   gacha: (s) => `<div class="fig-col"><div class="fig-line">${[1, 2, 3].map((r) => `<span class="rar-pill" style="--c:${RARITY[r].color}">${RARITY[r].name} ${RARITY[r].rate}%</span>`).join('')}</div>
-    <div class="fig-line">${ticket}<small>札1枚で1回・10枚で10回</small>${magic}<small>魔力 ${s ? gachaPrice(s.rank).toLocaleString('ja-JP') : ''}（10回は1回分おまけ）</small></div>
+    <div class="fig-line">${ticket}<small>札1枚で1回・10枚で10回</small>${magic}<small>魔力 ${s ? gachaPrice(s.bought || 0).toLocaleString('ja-JP') : ''}（10回は1回分おまけ）</small></div>
     <p class="hint">${PITY}回のうちに、まだいない魔物が必ず出る。出る魔物は評判で増える。魔法陣の色が金まで上がると金が出る。</p></div>`,
   rarity: () => `<div class="fig-row">${[['slime', 1], ['ghost', 2], ['drake', 3]].map(([k, r]) => `<div class="hcard rar${r} demo"><span class="hc-img">${mon(k)}</span><small style="color:${RARITY[r].color}">${RARITY[r].name}</small></div>`).join('')}</div>
     <p class="hint">枠の色と角の印（銀はひし形、金は星）。めずらしいほど強く、レベルに要る魔力も多い。</p>`,
@@ -200,7 +200,7 @@ export const HELP = [
     { id: 'drops', title: '落とし物', fig: 'drops', points: ['押して拾う（小窓でも）', '拾わなくてもなくならない'] },
   ] },
   { group: '魔物をふやす・育てる', items: [
-    { id: 'gacha', title: '召喚', fig: 'gacha', points: ['札か魔力で魔物を呼ぶ', '同じ魔物は手持ちに増える（★の材料・食べさせる）'] },
+    { id: 'gacha', title: '召喚', fig: 'gacha', points: ['札か魔力で魔物を呼ぶ', `魔力の値段は、魔力で召喚するほど少しずつ上がり、${GACHA_CAP.toLocaleString('ja-JP')} で止まる（評判では上がらない）`, '同じ魔物は手持ちに増える（★の材料・食べさせる）'] },
     { id: 'rarity', title: 'めずらしさ（銅・銀・金）', fig: 'rarity', points: ['銅・銀・金の3つ'] },
     { id: 'merge', title: '★を上げる', fig: 'merge', points: ['3つ重ねると必ず1段上がる（運なし）'] },
     { id: 'level', title: 'レベルと食べさせる', fig: 'level', points: ['魔力か、あまりの魔物で上げる', 'くわしくの欄のボタン'] },

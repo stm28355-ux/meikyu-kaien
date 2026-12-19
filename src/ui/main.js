@@ -3,7 +3,7 @@ import { VERSION } from '../version.js';
 import * as S from '../core/sim.js';
 import {
   TICK_MS, MONSTERS, MONSTER_IDS, HEROES, HERO_IDS, ROUTES, STANCES, STANCE_IDS, STATUS, FAMILY, REACH, RARITY,
-  AD_LENGTHS, MAX_RANK, SHOUT_FULL, FAME_STEPS, RANK_MAX, gachaPrice, DEX_SIZE, LV_MAX, FEED_LV,
+  AD_LENGTHS, MAX_RANK, SHOUT_FULL, FAME_STEPS, RANK_MAX, DEX_SIZE, GACHA_CAP, LV_MAX, FEED_LV,
   CHAPTERS, SIZES, BOSS_REWARDS, stanceOpen, placeCap, partySize, START_TICKETS, lvCost,
 } from '../core/data.js';
 import { now, TEST, skip, setSpeed, getSpeed, resetTestClock } from './clock.js';
@@ -592,7 +592,7 @@ function refreshHud(force = false) {
   for (const b of $('ad-len').querySelectorAll('button')) b.classList.toggle('on', Number(b.dataset.min) === s.adLen);
   $('ad-start').textContent = s.ad.done ? `宣伝する（${s.adLen}分）` : `やり直す（${s.adLen}分）`;
   $('ad-start').classList.toggle('attn', s.ad.done && !s.stats.ads);
-  $('btn-gacha').classList.toggle('attn', s.tickets > 0 || s.magic >= gachaPrice(s.rank, true));
+  $('btn-gacha').classList.toggle('attn', s.tickets > 0 || s.magic >= S.gachaCost(s, true));
   $('gacha-badge').textContent = s.tickets > 0 ? s.tickets : '';
   const pb = $('pip-open');
   pb.disabled = !pipSupported;
@@ -870,6 +870,7 @@ function showGacha(results = null) {
   const pool = S.gachaPool(s);
   const unowned = pool.filter((k) => !s.dex[k]);
   const ico = '<span class="ico-magic"></span>';
+  const priceTip = S.gachaCost(s) >= GACHA_CAP ? `魔力の値段は ${GACHA_CAP.toLocaleString('ja-JP')} で止まっています` : `魔力の値段は、魔力で召喚するほど少しずつ上がり、${GACHA_CAP.toLocaleString('ja-JP')} で止まります（評判では上がりません）`;
   const info = `<div class="g-top">
       <div class="g-rates">${[1, 2, 3].map((r) => `<span class="rar-pill" style="--c:${RARITY[r].color}">${RARITY[r].name} ${RARITY[r].rate}%</span>`).join('')}</div>
       <div class="g-pity">${unowned.length ? `あと <b>${S.pityLeft(s)}</b> 回で、まだいない魔物が必ず出ます` : 'いまの評判で出る魔物は、全部そろいました'}</div>
@@ -884,8 +885,8 @@ function showGacha(results = null) {
         <button class="btn g-btn ${s.tickets >= 10 ? 'primary' : ''}" data-how="ticket10" ${s.tickets < 10 ? `disabled title="札が足りません（10枚いる。あと${10 - s.tickets}枚）"` : ''}>10回<small><i class="ico-ticket"></i>10枚</small></button>
       </div>
       <div class="g-col"><span class="g-col-h">${ico}魔力</span>
-        <button class="btn g-btn" data-how="one" ${s.magic < gachaPrice(s.rank) ? 'disabled title="魔力が足りません"' : ''}>1回<small>${ico}${app.fmt(gachaPrice(s.rank))}</small></button>
-        <button class="btn g-btn ${s.tickets < 10 ? 'primary' : ''}" data-how="ten" ${s.magic < gachaPrice(s.rank, true) ? 'disabled title="魔力が足りません"' : ''}>10回<small>${ico}${app.fmt(gachaPrice(s.rank, true))}（1回分おまけ）</small></button>
+        <button class="btn g-btn" data-how="one" ${s.magic < S.gachaCost(s) ? 'disabled title="魔力が足りません"' : `title="${priceTip}"`}>1回<small>${ico}${app.fmt(S.gachaCost(s))}</small></button>
+        <button class="btn g-btn ${s.tickets < 10 ? 'primary' : ''}" data-how="ten" ${s.magic < S.gachaCost(s, true) ? 'disabled title="魔力が足りません"' : `title="${priceTip}"`}>10回<small>${ico}${app.fmt(S.gachaCost(s, true))}（1回分おまけ）</small></button>
       </div>
     </div>`, [{ label: '閉じる' }]);
   $('dialog').classList.add('wide', 'gacha-dlg');

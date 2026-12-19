@@ -171,7 +171,7 @@ export const THRONE_PCT = 10;      // 魔王の部屋に着いた冒険者の驚
 export const SHOUT_FULL = 400;     // 魔王の一声がたまる驚きの回数
 export const SHOUT_PCT = 30;       // 一声で、中の冒険者みんなが元気の30%分驚く（大物は10%）
 export const BOSS_EVERY = 10;      // 10組ごとに大物（予告する）
-export const BOSS_HP = 6;          // 大物の元気は、ふつうの6倍（評判で上がる。追い返した数では上げない）
+export const BOSS_HP = 3;          // 大物の元気は、ふつうの3倍（評判で上がる。追い返した数では上げない）。1.0 は6倍（冒険者の元気を上げたので下げた）
 export const DIZZY_PCT = 50;       // 目を回したおまけは元気の半分（大物は元気と同じ）
 export const BOSS_DIZZY_PCT = 100;
 
@@ -187,7 +187,10 @@ export const FAME_STEPS = [0, 30, 500, 3000, 10000, 25000, 50000, 90000, 150000,
 export const RANK_MAX = FAME_STEPS.length;
 export const partySize = (rank) => Math.min(12, 3 + rank);
 export const placeCap = (rank) => 6 + 2 * rank; // 置ける魔物の数
-export const hpPct = (rank) => Math.round(100 * 1.6 ** (rank - 1));
+// 冒険者の元気（評判1を100とした%）。固めて足止めする組み方に合わせて、ボット（tools/bot.mjs）と人の記録で決めた。
+// 12/19 人「冒険者と火力の数字が離れて見栄えが悪い。数字を上げるだけでよい」。1.0 は評判で 1.6倍ずつ（評判5で 655）
+export const HP_PCT = [100, 250, 750, 1750, 3500, 6000, 8700, 11500, 15000, 19500];
+export const hpPct = (rank) => HP_PCT[Math.max(1, Math.min(rank, HP_PCT.length)) - 1];
 // 節目：評判が上がるたびの短い場面。話すのは魔王（lord）と番頭のホネ（clerk）。
 // 開く物（魔物・冒険者・作戦・広さ・置ける数）は表から数えて道のりに出す
 export const CHAPTERS = [
@@ -242,9 +245,15 @@ export const CHAPTERS = [
 export const SIZES = [[1, 16, 12], [4, 18, 14], [7, 20, 16]];
 
 // 召喚
-export const GACHA_PRICE = 45000;  // 評判で上がる（冒険者の元気と同じ割合）
-export const GACHA10_PRICE = 405000;
-export const gachaPrice = (rank, ten = false) => Math.round(((ten ? GACHA10_PRICE : GACHA_PRICE) * hpPct(rank)) / 1000) * 10;
+// 魔力の召喚は、魔力で召喚した回数で値段が上がり、GACHA_CAP で止まる。評判では上がらない
+// （12/19 人「評判が上がる前に引かないと損な感じが嫌」）。10回は1回分おまけ（いまの値段の9回分）
+export const GACHA_PRICE = 45000;
+export const GACHA_GROW = 1.02;    // 1回ごとに 2% 上がる
+export const GACHA_CAP = 5000000;
+export const gachaPrice = (bought, ten = false) => {
+  const one = Math.min(GACHA_CAP, Math.round((GACHA_PRICE * GACHA_GROW ** bought) / 100) * 100);
+  return ten ? one * 9 : one;
+};
 export const PITY = 10;            // 10回で、まだいない魔物が必ず1つ
 export const START_MAGIC = 1000;
 export const START_TICKETS = 5;

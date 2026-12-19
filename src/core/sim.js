@@ -124,6 +124,7 @@ export function newGame(nowMs, seed = 20261217) {
     rewardNo: 0,     // もらった大物の当たりの数
     seed: seed >>> 0 || 1,
     pulls: 0,
+    bought: 0,       // 魔力で召喚した回数（値段が上がる）
     sinceNew: 0,
     adLen: AD_DEFAULT,
     ad: { end: 0, len: 0, done: true },
@@ -154,6 +155,7 @@ export function migrate(s) {
   if (s.rewardNo === undefined) s.rewardNo = BOSS_REWARDS.filter((k) => s.dex[k]).length;
   if (s.sinceNew > PITY - 1) s.sinceNew = 0;
   if (s.stance && !STANCES[s.stance]) s.stance = null;
+  if (s.bought === undefined) s.bought = s.pulls || 0; // 1.0 の記録：これまでの召喚の回数から
   return s;
 }
 
@@ -838,14 +840,18 @@ function pullOne(s) {
   return { k, isNew };
 }
 
+// 召喚の値段（魔力）。いまの状態から
+export const gachaCost = (s, ten = false) => gachaPrice(s.bought || 0, ten);
+
 // how: 'one'（魔力1回）・'ten'（魔力10回）・'ticket'（札1枚で1回）・'ticket10'（札10枚で10回、おまけなし）
 export function gacha(s, how) {
   const n = how === 'ten' || how === 'ticket10' ? 10 : 1;
   if (how === 'ticket' || how === 'ticket10') { if (s.tickets < n) return null; s.tickets -= n; }
   else {
-    const price = gachaPrice(s.rank, how === 'ten');
+    const price = gachaCost(s, how === 'ten');
     if (s.magic < price) return null;
     s.magic -= price;
+    s.bought = (s.bought || 0) + n;
   }
   const out = [];
   for (let i = 0; i < n; i++) out.push(pullOne(s));

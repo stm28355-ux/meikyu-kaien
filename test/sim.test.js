@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import * as S from '../src/core/sim.js';
 import {
   PARTY_COST, RATE, BOSS_EVERY, MONSTERS, PITY, SHOUT_FULL, DROP_LIFE, partySize, MOVE, COMBO_GAP, START_TICKETS, placeCap,
-  DEX_SIZE, BOSS_REWARDS, HEROES, STANCES, CHAPTERS, RANK_MAX, HERO_IDS,
+  DEX_SIZE, BOSS_REWARDS, HEROES, STANCES, CHAPTERS, RANK_MAX, HERO_IDS, GACHA_PRICE, GACHA_CAP, gachaPrice,
 } from '../src/core/data.js';
 
 const T0 = 1_700_000_000_000;
@@ -213,8 +213,10 @@ test('同じ物を3つ重ねると必ず1段上がる', () => {
 
 test('召喚：同じ種なら同じ結果。10回でまだいない魔物が必ず出る。札でも呼べる', () => {
   const a = S.newGame(T0, 123), b = S.newGame(T0, 123);
-  a.magic = b.magic = 100000;
-  assert.deepEqual(S.gacha(a, 'ten'), S.gacha(b, 'ten'));
+  a.magic = b.magic = 1e6;
+  const ga = S.gacha(a, 'ten');
+  assert.equal(ga.length, 10);
+  assert.deepEqual(ga, S.gacha(b, 'ten'));
   for (let seed = 1; seed < 60; seed++) {
     const s = S.newGame(T0, seed);
     s.magic = 1e7;
@@ -239,6 +241,33 @@ test('召喚：同じ種なら同じ結果。10回でまだいない魔物が必
   s.tickets = 0;
   assert.equal(S.gacha(s, 'ticket'), null);
   void PITY;
+});
+
+test('召喚の値段：魔力で召喚した回数で上がり、上限で止まる。評判と札では上がらない（12/19 人）', () => {
+  const s = S.newGame(T0);
+  const p0 = S.gachaCost(s);
+  assert.equal(p0, GACHA_PRICE);
+  assert.equal(S.gachaCost(s, true), p0 * 9, '10回は1回分おまけ');
+  s.rank = 7;
+  assert.equal(S.gachaCost(s), p0, '評判では上がらない');
+  s.tickets = 10;
+  S.gacha(s, 'ticket10');
+  assert.equal(S.gachaCost(s), p0, '札では上がらない');
+  s.magic = 1e9;
+  S.gacha(s, 'one');
+  assert.equal(s.bought, 1);
+  assert.ok(S.gachaCost(s) > p0, '魔力で1回引くと上がる');
+  const before = S.gachaCost(s);
+  S.gacha(s, 'ten');
+  assert.equal(s.bought, 11, '10回は10回と数える');
+  assert.ok(S.gachaCost(s) > before);
+  for (let n = 0; n < 5000; n += 50) assert.ok(gachaPrice(n) <= GACHA_CAP && gachaPrice(n + 50) >= gachaPrice(n));
+  assert.equal(gachaPrice(100000), GACHA_CAP, '上限で止まる');
+  // 1.0 の記録は、これまでの召喚の回数から数える
+  const old = S.newGame(T0);
+  delete old.bought;
+  old.pulls = 40;
+  assert.equal(S.migrate(old).bought, 40);
 });
 
 test('評判で広がる：床と魔物はそのまま、入口と魔王の部屋へ床がのびる', () => {
